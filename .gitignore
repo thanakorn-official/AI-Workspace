@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.noah/
+.DS_Store
+Thumbs.db
+src-tauri/target/
+src-tauri/gen/

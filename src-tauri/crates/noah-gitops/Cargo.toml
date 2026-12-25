@@ -1,0 +1,15 @@
+[package]
+name = "noah-gitops"
+description = "NOAH's use of Git: run checkpoints, finding what an agent changed, scope checks and undo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+ts-rs.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "noah-core"
+description = "NOAH domain: agents, tasks, state machines and routing. No UI, storage or process code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ts-rs.workspace = true
+
+[lints]
+workspace = true

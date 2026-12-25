@@ -1,0 +1,42 @@
+{
+  "name": "noah",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.7",
+  "engines": {
+    "node": ">=24 <27",
+    "pnpm": ">=10 <11"
+  },
+  "scripts": {
+    "dev": "tauri dev",
+    "tauri": "tauri",
+    "vite": "vite",
+    "app:build": "tauri build",
+    "typecheck": "tsc -p tsconfig.app.json && tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "node scripts/e2e/main-flow.mjs",
+    "e2e:installer": "node scripts/e2e/installer.mjs",
+    "notices": "node scripts/notices.mjs",
+    "test:rust": "cd src-tauri && cargo test --workspace"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@fontsource-variable/anuphan": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@noah/ui": "https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.3.1/noah-ui-0.3.1.tgz",
+    "@tauri-apps/api": "^2.13.0",
+    "lucide-react": "^1.89.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

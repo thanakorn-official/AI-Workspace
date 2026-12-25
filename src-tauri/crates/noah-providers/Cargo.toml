@@ -1,0 +1,31 @@
+[package]
+name = "noah-providers"
+description = "Runs the official AI CLIs (Claude Code, Codex, Antigravity) for NOAH: process control, adapters, usage and accounts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+# A stand-in CLI used only by this crate's tests, so they never reach a real account.
+name = "noah-fake-cli"
+path = "src/bin/noah-fake-cli.rs"
+test = false
+doc = false
+
+[dependencies]
+noah-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { version = "1.54.2", features = ["process", "io-util", "time", "sync", "macros", "rt", "rt-multi-thread"] }
+ts-rs.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["net"] }
+
+[lints]
+workspace = true
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }

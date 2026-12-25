@@ -1,0 +1,158 @@
+/**
+ * Messages from Rust (command errors, task and run details, CLI errors) arrive in English and are
+ * stored that way in run history. This puts the known ones into the window's language at the moment
+ * they are shown. A message that is not known here is shown as it is.
+ */
+import { t, type MessageKey } from "./index";
+
+interface Pattern {
+  match: RegExp;
+  key: MessageKey;
+  /** Names of the captured parts, in order. */
+  names?: readonly string[];
+  /** Captured parts that are themselves messages from Rust. */
+  nested?: readonly string[];
+}
+
+const CLI = "(Claude Code|Codex|Antigravity)";
+
+const PATTERNS: readonly Pattern[] = [
+  // The engine: what a run or task is doing, or why it stopped.
+  { match: /^All tasks completed$/, key: "rust.allDone" },
+  { match: /^Some tasks could not start$/, key: "rust.tasksCouldNotStart" },
+  { match: /^Some tasks did not finish$/, key: "rust.didNotFinish" },
+  { match: /^Paused before the plan was ready$/, key: "rust.pausedBeforePlan" },
+  { match: /^The Orchestrator did not return a plan$/i, key: "rust.noPlan" },
+  { match: /^Planning failed: (.+)$/s, key: "rust.planningFailed", names: ["error"], nested: ["error"] },
+  { match: /^Needs task '(.+)', which did not finish$/, key: "rust.needsTask", names: ["task"] },
+  { match: /^No enabled agent can take this task\. Enable one on the Agents page, then retry\.$/, key: "rust.noAgent" },
+  { match: /^No attempts left$/, key: "rust.noAttempts" },
+  { match: /^Attempt (\d+) of (\d+)$/, key: "rust.attempt", names: ["attempt", "max"] },
+  { match: /^Attempt (\d+) of (\d+) · This agent cannot run commands: turn on Run commands in its tools$/, key: "rust.attemptNoCommands", names: ["attempt", "max"] },
+  { match: /^This task needs to run commands, but “Let agents run commands” is off for this run\. Turn it on, then retry\.$/, key: "rust.commandsOff" },
+  { match: /^This task needs to run commands, but none of the agents for this run has “Run commands” in its tools\. Turn it on for one on the Agents page, then retry\.$/, key: "rust.commandsNobody" },
+  { match: /^The task was paused before it finished$/, key: "rust.taskPaused" },
+  { match: /^Waiting to resume$/, key: "rust.waitingResume" },
+  { match: /^The review did not pass: (.*)$/s, key: "rust.reviewFailed", names: ["summary"] },
+  { match: /^Reading the verdict$/, key: "rust.readingVerdict" },
+  { match: /^Passed$/, key: "rust.passed" },
+  { match: /^Approved: (.*)$/s, key: "rust.approved", names: ["summary"] },
+  { match: /^Needs changes: (.*)$/s, key: "rust.needsChanges", names: ["summary"] },
+  { match: /^The agent answered in the wrong format$/, key: "rust.agentWrongFormat" },
+  { match: /^The attempt failed; its changes were undone$/, key: "rust.attemptUndone" },
+  { match: /^Changed outside the task's allowed paths$/, key: "rust.outsidePaths" },
+  { match: /^Changed files outside the allowed paths \((.*)\); those changes were undone$/s, key: "rust.outsidePathsUndone", names: ["paths"] },
+  { match: /^Checking the result$/, key: "rust.checking" },
+  { match: /^Under review$/, key: "rust.underReview" },
+  { match: /^Paused$/, key: "rust.paused" },
+  { match: /^Check failed: the file '(.+)' does not exist$/s, key: "rust.checkMissing", names: ["path"] },
+  { match: /^Check failed: the file '(.+)' could not be read$/s, key: "rust.checkUnreadable", names: ["path"] },
+  { match: /^Check failed: '(.+?)' does not contain "(.*)"$/s, key: "rust.checkText", names: ["path", "text"] },
+  { match: /^Check failed: the task changed no files$/, key: "rust.checkNoChange" },
+  { match: /^This group requires a review, but no review agent is enabled$/, key: "rust.noReviewer" },
+  { match: /^The review asked for changes: (.*)$/s, key: "rust.reviewAsked", names: ["detail"] },
+  { match: /^The sign-off asked for changes: (.*)$/s, key: "rust.signoffAsked", names: ["detail"] },
+  { match: /^The review answered in the wrong format$/, key: "rust.reviewWrongFormat" },
+  { match: /^The sign-off answered in the wrong format$/, key: "rust.signoffWrongFormat" },
+  { match: /^The review could not finish: (.+)$/s, key: "rust.reviewCouldNot", names: ["error"], nested: ["error"] },
+  { match: /^The sign-off could not finish: (.+)$/s, key: "rust.signoffCouldNot", names: ["error"], nested: ["error"] },
+  { match: /^Not on the route the review chose$/, key: "rust.notOnRoute" },
+  { match: /^Ready to retry$/, key: "rust.readyRetry" },
+  { match: /^The CLI could not be used; its changes were undone$/, key: "rust.cliUnusableUndone" },
+  { match: new RegExp(`^Moving to ${CLI}$`), key: "rust.movingTo", names: ["cli"] },
+  { match: /^A review step may not change files$/, key: "rust.reviewMayNotChange" },
+  { match: /^Another task changed the same files first \((.*)\); trying again on the new version$/s, key: "rust.clash", names: ["paths"] },
+  { match: /^NOAH was closed before the task finished$/, key: "rust.closedBeforeTask" },
+  { match: /^NOAH was closed$/, key: "rust.closed" },
+  { match: /^NOAH was closed while this run was working\. Resume to continue\.$/, key: "rust.closedDuringRun" },
+  { match: /^Stopped by the user$/, key: "rust.stoppedByUser" },
+  { match: /^Undo: the project is back to how it was before this run$/, key: "rust.undone" },
+  { match: /^this run is already in progress$/i, key: "rust.runInProgress" },
+  { match: /^run (.+) does not exist$/, key: "rust.noRun", names: ["run"] },
+
+  // The CLIs.
+  { match: new RegExp(`^${CLI} is not installed$`), key: "rust.notInstalled", names: ["cli"] },
+  { match: new RegExp(`^${CLI} is not signed in with its own account; sign in on the Settings page$`), key: "rust.notSignedIn", names: ["cli"] },
+  { match: new RegExp(`^${CLI} has reached its usage limit; no API billing is used$`), key: "rust.usageLimit", names: ["cli"] },
+  { match: new RegExp(`^${CLI} cannot use the chosen model for this account$`), key: "rust.modelUnavailable", names: ["cli"] },
+  { match: new RegExp(`^${CLI} printed nothing for too long and was stopped$`), key: "rust.idleStopped", names: ["cli"] },
+  { match: new RegExp(`^${CLI} ran past its time limit and was stopped$`), key: "rust.timeStopped", names: ["cli"] },
+  { match: new RegExp(`^${CLI} did not finish \\(exit code (\\w+)\\): (.*)$`, "s"), key: "rust.exitCode", names: ["cli", "code", "detail"] },
+  { match: new RegExp(`^${CLI} answered in the wrong format: (.*)$`, "s"), key: "rust.cliWrongFormat", names: ["cli", "detail"] },
+  { match: /^stopped\.?$/i, key: "rust.stopped" },
+  { match: /^the command line is too long; large input must go through stdin$/, key: "rust.commandTooLong" },
+  { match: /^the CLI could not start: (.+)$/s, key: "rust.cliCouldNotStart", names: ["detail"] },
+  { match: /^the CLI was stopped$/, key: "rust.stopped" },
+  { match: /^the CLI printed nothing for too long and looks stuck$/, key: "rust.looksStuck" },
+  { match: /^the CLI ran past its time limit$/, key: "rust.pastTimeLimit" },
+  { match: /^the CLI printed more output than allowed$/, key: "rust.tooMuchOutput" },
+  { match: /^the CLI printed a line longer than allowed$/, key: "rust.lineTooLong" },
+  { match: /^Git was not found\. Install Git for Windows, then try again\.$/, key: "rust.noGit" },
+
+  // Names of a CLI's usage limits.
+  { match: /^(\d+)-hour limit$/, key: "rust.limitHours", names: ["count"] },
+  { match: /^(\d+)-day limit$/, key: "rust.limitDays", names: ["count"] },
+  { match: /^Weekly limit$/, key: "rust.limitWeek" },
+  { match: /^Weekly limit · (.+)$/, key: "rust.limitWeekFor", names: ["scope"] },
+  { match: /^Limit$/, key: "rust.limit" },
+  { match: /^Limit · (.+)$/, key: "rust.limitFor", names: ["scope"] },
+  { match: /^Weekly · (.+)$/, key: "rust.limitWeekFor", names: ["scope"] },
+  { match: /^Windows Credential Manager could not be used\.$/, key: "rust.credentials" },
+
+  // Commands the window calls.
+  { match: /^A workflow has at most 100 steps and 200 connections\.$/, key: "wfIssue.size" },
+  { match: /^Add the project folder first\.$/, key: "rust.addProject" },
+  { match: /^Choose a backup first\.$/, key: "rust.chooseBackup" },
+  { match: /^Choose an existing folder that is not a whole drive\.$/, key: "rust.chooseFolder" },
+  { match: /^Give exactly one set of rules per group\.$/, key: "rust.onePolicyPerGroup" },
+  { match: /^The Orchestrator's id cannot change\.$/, key: "rust.orchestratorId" },
+  { match: /^NOAH could not finish the undo\. Try again\.$/, key: "rust.undoNotFinished" },
+  { match: /^NOAH's own work stopped: (.+)$/s, key: "rust.ownWorkStopped", names: ["detail"] },
+  { match: /^The run did not stop within a minute\. Try again\.$/, key: "rust.didNotStop" },
+  { match: /^This CLI is not installed\.$/, key: "rust.cliNotInstalled" },
+  { match: /^This agent no longer exists\.$/, key: "rust.agentGone" },
+  { match: /^This id belongs to the Orchestrator\. Choose another\.$/, key: "rust.orchestratorIdTaken" },
+  { match: /^This run is already working\.$/, key: "rust.runWorking" },
+  { match: /^The program could not be opened: (.+)$/s, key: "rust.openFailed", names: ["reason"] },
+  { match: /^Wait for the current answer, or stop it\.$/, key: "rust.waitAnswer" },
+  { match: /^Wait until the run or chat answer finishes, or pause it, then try again\.$/, key: "rust.waitBusy" },
+  { match: /^Write a message of up to 20,000 characters\.$/, key: "rust.messageLength" },
+  { match: /^The project could not be saved\.$/, key: "rust.projectNotSaved" },
+  { match: /^Project memory holds up to 20,000 characters\.$/, key: "rust.memoryLimit" },
+  { match: /^That workflow no longer exists\.$/, key: "rust.workflowGone" },
+  { match: /^Instant Chat is unavailable\.$/, key: "rust.chatUnavailable" },
+  { match: /^The CLI answered in the wrong format\.$/, key: "rust.chatWrongFormat" },
+  { match: /^An agent with the id '(.+)' already exists\.$/, key: "rust.agentExists", names: ["id"] },
+  { match: /^Could not write (.+): (.+)$/s, key: "rust.couldNotWrite", names: ["file", "error"] },
+  { match: /^NOAH could not make a folder for the account\.$/, key: "rust.accountFolder" },
+  { match: /^Each CLI can be in the backup order once\.$/, key: "rust.backupOnce" },
+  { match: /^Choose a model, or auto, for each CLI in the backup order\.$/, key: "rust.backupModel" },
+  { match: /^up to 8 accounts per CLI$/, key: "rust.tooManyAccounts" },
+  { match: /^that account no longer exists$/, key: "rust.accountGone" },
+  { match: /^the first account is the CLI's normal login and cannot be removed$/, key: "rust.accountDefault" },
+  { match: /^the saved account list is damaged$/, key: "rust.accountsDamaged" },
+
+  // Agent settings that do not pass the checks.
+  { match: /^(?:invalid agent: )?agent id must be 1-64 characters of a-z, 0-9 and '-'$/, key: "rust.agentId" },
+  { match: /^(?:invalid agent: )?agent (\w+) must not be empty$/, key: "rust.agentEmpty", names: ["field"] },
+  { match: /^(?:invalid agent: )?agent (\w+) is too long$/, key: "rust.agentTooLong", names: ["field"] },
+  { match: /^(?:invalid agent: )?timeout must be between 1 minute and 4 hours$/, key: "rust.agentTimeout" },
+  { match: /^(?:invalid agent: )?attempts must be between 1 and 10$/, key: "rust.agentAttempts" },
+  { match: /^(?:invalid agent: )?path permission '(.+)' must stay inside the project$/, key: "rust.agentPath", names: ["path"] },
+  { match: /^(?:invalid agent: )?unknown tool '(.+)'$/, key: "rust.agentTool", names: ["tool"] },
+];
+
+export function rustText(message: string): string {
+  const text = message.trim();
+  for (const pattern of PATTERNS) {
+    const found = pattern.match.exec(text);
+    if (!found) continue;
+    const values: Record<string, string> = {};
+    (pattern.names ?? []).forEach((name, index) => {
+      const part = found[index + 1] ?? "";
+      values[name] = pattern.nested?.includes(name) ? rustText(part) : part;
+    });
+    return t(pattern.key, values);
+  }
+  return message;
+}

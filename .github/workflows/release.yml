@@ -1,0 +1,20 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  workspace:
+    # The checks and the release steps every NOAH program shares.
+    uses: thanakorn-official/NOAH/.github/workflows/release-app.yml@main
+    secrets: inherit

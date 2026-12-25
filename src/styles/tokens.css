@@ -1,0 +1,101 @@
+/*
+ * Design tokens. The colours and the font every NOAH program shares come from @noah/ui/tokens.css
+ * (--sky, --panel, --field, --hover, --line, --ink, --accent, --danger, the stones); this file gives
+ * them this window's names and adds what only it needs. Light and dark come from one definition through
+ * light-dark(); the theme setting only chooses the color scheme. Components read tokens and never
+ * override each other.
+ */
+:root {
+  --font-sans: var(--font);
+  --font-mono: "JetBrains Mono Variable", "Cascadia Code", Consolas, monospace;
+
+  --bg: var(--sky);
+  --rail: var(--sky);
+  --sunken: light-dark(#eceaec, #28262a);
+  --line-strong: light-dark(#bdb6bc, #625c66);
+  --grid-dot: var(--line);
+
+  --text: var(--ink);
+  --text-2: light-dark(#433f46, #d3cfd5);
+  --text-3: var(--ink-2);
+
+  --accent-soft: light-dark(#e3e8fa, #3a3e55);
+  --focus-ring: var(--accent);
+
+  --success: light-dark(#167a35, #8bdea1);
+  --success-bg: light-dark(#e7f6eb, #1d3626);
+  --warning: light-dark(#8f4f00, #f2ad73);
+  --warning-bg: light-dark(#fff4e5, #3a2b20);
+  --danger-bg: var(--danger-soft);
+  --danger-ink: light-dark(#ffffff, #1f1110);
+  --review: light-dark(#7d3aa3, #d1b2e7);
+  --review-bg: light-dark(#f4eaf9, #33283a);
+  --pending: var(--ink-2);
+  --pending-bg: var(--hover);
+
+  /* How hard a task is, from calm to deep. */
+  --easy: light-dark(#0a6f96, #86d6f7);
+  --easy-bg: light-dark(#e6f5fc, #15303a);
+  --medium: light-dark(#3a58c9, #aebfff);
+  --medium-bg: light-dark(#ebefff, #222944);
+  --hard: light-dark(#7c3fb8, #cfbcfa);
+  --hard-bg: light-dark(#f3edfd, #2d2540);
+  /* The two sides of a stone, as in NOAH's logo. */
+  --brand: linear-gradient(107deg, var(--stone-dark) 0 37%, var(--stone-light) 37.4%);
+
+  --shadow-low: light-dark(0 1px 2px rgb(24 32 52 / 6%), 0 1px 2px rgb(0 0 0 / 30%));
+  --shadow-float: light-dark(0 14px 36px rgb(24 32 52 / 16%), 0 16px 42px rgb(0 0 0 / 50%));
+
+  --radius-control: var(--round);
+  --radius-card: 14px;
+  --r-sm: 6px;
+  --r-md: 9px;
+  --r-lg: 14px;
+  --r-full: 999px;
+
+  /* One type scale: 11 / 12 / 13 / 14 / 16 / 20. */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+
+  --h-sm: 28px;
+  --h-md: 32px;
+  --h-lg: 36px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  --ease: 140ms ease;
+  --dur-fast: 80ms;
+  --dur-base: 140ms;
+  --dur-slow: 260ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Focus: a solid ring for keyboard focus, a halo around fields that hold the caret. */
+  --focus-halo: light-dark(rgb(43 87 214 / 28%), rgb(157 179 255 / 38%));
+  --scrim: light-dark(rgb(15 16 17 / 38%), rgb(0 0 0 / 60%));
+  --disabled-opacity: 0.5;
+}
+
+
+[data-group="easy"] {
+  --g: var(--easy);
+  --g-bg: var(--easy-bg);
+}
+
+[data-group="medium"] {
+  --g: var(--medium);
+  --g-bg: var(--medium-bg);
+}
+
+[data-group="hard"] {
+  --g: var(--hard);
+  --g-bg: var(--hard-bg);
+}

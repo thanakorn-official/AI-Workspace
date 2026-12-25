@@ -1,0 +1,118 @@
+# AI Workspace
+
+AI Workspace is a desktop app for Windows that turns one request into finished work in your project. It
+coordinates the official AI CLIs you are already signed in to: Claude Code, Codex and Antigravity.
+- A Main Orchestrator splits the request into tasks.
+- Rules for Easy, Medium and Hard work decide how each task is checked.
+- Specialist agents edit your project directly.
+- Every step shows live in an Agent Tree.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/workspace-dark.png">
+  <img src="docs/pictures/workspace-light.png" alt="AI Workspace showing a finished run as a tree: the Orchestrator, its agents and their tasks" width="860">
+</picture>
+
+AI Workspace is an Extension of [NOAH](https://github.com/thanakorn-official/NOAH), which installs it,
+keeps it up to date and connects your AI providers. It also works on its own.
+
+## What it does
+
+- **Workspace:**
+  - type a request and watch the run as a live tree: Orchestrator → Easy / Medium / Hard →
+    agent → task;
+  - click any part to see its input, output, live text and history;
+  - pause, pause now, resume, stop, retry failed tasks, and undo the whole run;
+  - an Activity panel and run history sit at the bottom.
+- **Ask:** ask one CLI about the project without starting a run, and hand a suggested task to the
+  command bar. Questions about anything else belong in
+  [Chat](https://github.com/thanakorn-official/Chat), one click away.
+- **Agents:**
+  - the agents in each group: instructions, CLI, model, effort, tools and allowed paths;
+  - a **Workflows** tab for drawing your own run as steps, with review steps and decisions.
+- **Settings:**
+  - CLIs: whether each one is installed and signed in, how much of its limits is used, and
+    its models;
+  - updates: on their own, or when you say so;
+  - group rules;
+  - theme (auto, light, dark) and language (English, Thai);
+  - Data: backups, restore, JSON export and the NOAH 1 import.
+
+## How your project stays safe
+
+Agents edit files directly, and Git is the way back:
+- every run starts with a checkpoint, and **Undo run** returns every file to it;
+- each attempt starts from a snapshot;
+- changes outside a task's allowed paths are put back;
+- failed or paused attempts are undone.
+
+Your branch, index and stash are not touched, and nothing is pushed. Agents can run commands only
+if you turn that on for a run. Details are in [docs/SECURITY.md](docs/SECURITY.md).
+
+AI Workspace has no account, no server and no telemetry, and needs no API keys. Usage counts against
+your own CLI plans.
+
+## Requirements
+
+- Windows 11, 64-bit (Windows 10 should work but has not been tested), with the WebView2
+  runtime (the installer gets it if it is missing).
+- [Git for Windows](https://git-scm.com/download/win) on PATH.
+- At least one of Claude Code, Codex or Antigravity, installed and signed in from a terminal.
+
+## Install
+
+Install it from NOAH, or run `AI-Workspace_<version>_x64-setup.exe` from the
+[Releases page](https://github.com/thanakorn-official/AI-Workspace/releases/latest). It installs for the current user without administrator
+rights. The installer is not code-signed yet, so Windows SmartScreen may warn about it.
+
+Your data is kept in `%APPDATA%\app.noah.desktop`. On first start, AI Workspace imports NOAH 1.x history
+from copies of `%APPDATA%\@noah\desktop`; the original files are not changed.
+
+## Build from source
+
+Needs Node.js 24+, pnpm 10, and Rust 1.92+ with the MSVC toolchain.
+
+```powershell
+pnpm install
+pnpm tauri dev            # run with live reload
+pnpm tauri build          # writes src-tauri\target\release\bundle\nsis\AI Workspace_<version>_x64-setup.exe
+```
+
+Checks and tests are listed in [docs/TESTING.md](docs/TESTING.md). None of them use a real CLI
+account.
+
+## Project map
+
+```text
+src/                         the window: React, one store, typed calls to Rust, en/th strings
+src/bindings/                TypeScript types generated from Rust (do not edit)
+src-tauri/src/               the app: commands, dialogs, chat, backups
+src-tauri/crates/noah-core   agents, groups, routing, plans, results, statuses, workflows
+src-tauri/crates/noah-store  SQLite, migrations, backups, export, NOAH 1 import
+src-tauri/crates/noah-gitops checkpoints, snapshots, changes, restore, path scopes
+src-tauri/crates/noah-providers  CLI runner, Claude Code / Codex / Antigravity adapters, fake CLI
+src-tauri/crates/noah-engine the task engine
+scripts/e2e/                 end-to-end and installer tests
+```
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Security](docs/SECURITY.md)
+- [Threat model](docs/THREAT_MODEL.md)
+- [Providers](docs/PROVIDERS.md)
+- [Testing](docs/TESTING.md)
+- [Release](docs/RELEASE.md)
+- [Contributor instructions](AGENTS.md)
+
+## Current limits
+
+- Tasks running side by side work in Git worktrees, which lack ignored files such as installed
+  packages; runs that let agents run commands therefore work one task at a time.
+- Multiple accounts per CLI and the backup order across CLIs are in Settings → CLIs, but signing
+  in to an added account and moving work to a backup CLI have only been tested with the fake CLI,
+  not with real accounts.
+- Whole runs have been tried with a real Claude Code account. Codex and Antigravity runs have only been
+  tested with the fake CLI.
+- No operating-system sandbox around the CLIs. The history database is not encrypted. The
+  installer has no Windows publisher certificate.
+- Windows only.

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window. It gets Tauri's core basics and NOAH's own commands, and no file system or shell access.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

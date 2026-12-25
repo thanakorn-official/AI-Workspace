@@ -1,0 +1,21 @@
+[package]
+name = "noah-store"
+description = "NOAH local storage: SQLite schema, migrations, and the importer for data from NOAH 1.x"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+noah-core.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+ts-rs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

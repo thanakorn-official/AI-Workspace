@@ -1,0 +1,25 @@
+[package]
+name = "noah-engine"
+description = "NOAH's task engine: plans, routes, runs, checks and undoes agent work"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+noah-core.workspace = true
+noah-gitops.workspace = true
+noah-providers.workspace = true
+noah-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1.54.2", features = ["sync", "time", "rt", "macros"] }
+ts-rs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { version = "1.54.2", features = ["sync", "time", "rt", "macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
