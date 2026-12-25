@@ -1,5 +1,6 @@
 /** Small pieces several pages share. */
-import { Logo } from "@noah/ui";
+import { IconButton, Logo } from "@noah/ui";
+import { X } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import type { ProviderId } from "../bindings/ProviderId";
 import { language, statusLabel, t } from "../i18n";
@@ -51,7 +52,7 @@ interface ConfirmProps {
   onCancel: () => void;
 }
 
-/** A modal question. Escape and the Cancel button both close it without acting. */
+/** A modal question. Escape and the X both close it without acting. */
 export function Confirm({ open, title, children, confirmLabel, danger = false, onConfirm, onCancel }: ConfirmProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -62,10 +63,12 @@ export function Confirm({ open, title, children, confirmLabel, danger = false, o
   }, [open]);
   return (
     <dialog ref={dialog} className="dialog" aria-labelledby="dialog-title" onCancel={(event) => { event.preventDefault(); onCancel(); }}>
-      <h2 id="dialog-title">{title}</h2>
+      <header>
+        <h2 id="dialog-title">{title}</h2>
+        <IconButton kind="quiet" icon={X} name={t("common.closeQuestion")} autoFocus onClick={onCancel} />
+      </header>
       <div className="dialog-body">{children}</div>
       <div className="dialog-actions">
-        <button type="button" onClick={onCancel}>{t("common.cancel")}</button>
         <button type="button" className={danger ? "button-danger" : "button-primary"} onClick={onConfirm}>{confirmLabel}</button>
       </div>
     </dialog>

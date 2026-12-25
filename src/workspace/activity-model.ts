@@ -107,7 +107,7 @@ export function describe(event: StoredEvent, names: Names = BY_ID): ActivityLine
       if (inner.type === "session") {
         return { ...who, tone: "neutral", title: t("activity.session", { agent: names.agent(payload.agent_id) }), detail: "" };
       }
-      return { ...who, tone: "neutral", title: names.agent(payload.agent_id), detail: inner.type === "text" ? inner.text : inner.type === "step" ? inner.record.subject : inner.subject };
+      return { ...who, tone: "neutral", title: names.agent(payload.agent_id), detail: inner.type === "text" ? inner.text : inner.type === "step" ? inner.record.subject : inner.type === "working" ? inner.subject : "" };
     }
   }
 }

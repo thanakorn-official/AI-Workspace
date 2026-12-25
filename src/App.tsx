@@ -1,21 +1,23 @@
 /** The window: a rail with the pages, the open page, the floating Instant Chat and a notice line for results and errors. */
-import { Bot, LayoutDashboard, Maximize2, MessageCircle, Settings, Users, Workflow, X } from "lucide-react";
+import { Moai } from "@noah/ui";
+import { Bot, ChartColumn, LayoutDashboard, Maximize2, MessageCircle, Settings, Users, Workflow, X } from "lucide-react";
 import { useEffect } from "react";
-import logo from "./assets/noah-logo.png";
 import { AgentsPage } from "./agents/AgentsPage";
 import { t } from "./i18n";
 import { SettingsPage } from "./settings/SettingsPage";
 import { dismissNotice, go, NONE, openAgentsTab, openWorkspaceHome, setChatOpen, useStore } from "./state/store";
+import { TokensPage } from "./tokens/TokensPage";
 import { ChatPage } from "./workspace/ChatPage";
 import { projectName } from "./workspace/Home";
 import { ChatPanel, useChatShare } from "./workspace/ChatPanel";
 import { WorkspacePage } from "./workspace/Workspace";
 
-type NavItem = "workspace" | "chat" | "agents" | "teams" | "workflows" | "settings";
+type NavItem = "workspace" | "chat" | "agents" | "teams" | "workflows" | "tokens" | "settings";
 
 const MAIN: Array<{ item: NavItem; icon: typeof Bot }> = [
   { item: "workspace", icon: LayoutDashboard },
   { item: "chat", icon: MessageCircle },
+  { item: "tokens", icon: ChartColumn },
 ];
 const SETUP: Array<{ item: NavItem; icon: typeof Bot }> = [
   { item: "agents", icon: Bot },
@@ -40,6 +42,7 @@ const LABEL: Record<NavItem, () => string> = {
   agents: () => t("nav.agents"),
   teams: () => t("nav.teams"),
   workflows: () => t("wf.tab"),
+  tokens: () => t("tokens.title"),
   settings: () => t("nav.settings"),
 };
 
@@ -109,7 +112,7 @@ export function App() {
           title={t("chatpage.toggle")}
           onClick={() => (page === "chat" ? undefined : setChatOpen(!chatOpen))}
         >
-          <img className="rail-logo" src={logo} alt="" width={28} height={28} />
+          <Moai of="workspace" size={34} />
           <span className="wordmark">AI Workspace</span>
         </button>
         {[MAIN, SETUP].map((items, index) => (
@@ -146,6 +149,8 @@ export function App() {
           <ChatPage />
         ) : page === "agents" ? (
           <AgentsPage />
+        ) : page === "tokens" ? (
+          <TokensPage />
         ) : (
           <SettingsPage />
         )}

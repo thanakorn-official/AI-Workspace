@@ -1,6 +1,6 @@
 {
   "name": "noah",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.34.7",
@@ -33,7 +33,7 @@
   "dependencies": {
     "@fontsource-variable/anuphan": "^5.3.1",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
-    "@noah/ui": "https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.3.1/noah-ui-0.3.1.tgz",
+    "@noah/ui": "https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.5.1/noah-ui-0.5.1.tgz",
     "@tauri-apps/api": "^2.13.0",
     "lucide-react": "^1.89.0",
     "react": "^19.3.1",

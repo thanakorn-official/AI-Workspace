@@ -8,6 +8,7 @@ use noah_core::agents::{AUTO_MODEL, AgentDefinition, AgentGroup, OutputKind};
 use noah_core::project_key;
 use noah_core::results::{AgentResult, InvocationKind};
 use noah_engine::{AccountHomes, AgentCaller, CallRequest, CliCaller};
+use noah_providers::adapter::TokenUse;
 use noah_providers::fallback;
 use noah_providers::runner::Cancel;
 use noah_providers::{ProviderError, ProviderEvent};
@@ -228,7 +229,13 @@ pub async fn chat_send(
         }
     };
     let written = Mutex::new(String::new());
+    let used = Mutex::new(TokenUse::default());
     let on_event = |event: ProviderEvent| {
+        if let ProviderEvent::Tokens { tokens } = event
+            && let Ok(mut used) = used.lock()
+        {
+            *used += tokens;
+        }
         if let ProviderEvent::Text { text } = event
             && let Ok(mut written) = written.lock()
         {
@@ -288,6 +295,11 @@ pub async fn chat_send(
         "modelId": agent.model_id,
         "effort": agent.effort,
     });
+    if let Ok(used) = used.lock()
+        && *used != TokenUse::default()
+    {
+        answered_by["tokens"] = json!(*used);
+    }
     if !switched_from.is_empty() {
         answered_by["switchedFrom"] = json!(switched_from);
     }

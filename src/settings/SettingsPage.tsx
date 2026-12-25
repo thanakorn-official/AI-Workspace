@@ -1,5 +1,6 @@
 /** Settings: the CLIs, group rules, appearance and NOAH's own data. */
 import { ArchiveRestore, ArrowDown, ArrowUp, DatabaseBackup, Download, ExternalLink, FileJson, LogIn, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { Credit } from "@noah/ui";
 import { useEffect, useState, type ReactNode } from "react";
 import type { BackupInfo } from "../bindings/BackupInfo";
 import type { ImportCount } from "../bindings/ImportCount";
@@ -361,6 +362,7 @@ function Updates() {
           <span className="hint">{t("updates.autoHint")}</span>
         </span>
       </label>
+      <Credit />
     </section>
   );
 }

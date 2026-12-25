@@ -15,8 +15,8 @@ importers:
         specifier: ^5.3.1
         version: 5.3.1
       '@noah/ui':
-        specifier: https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.3.1/noah-ui-0.3.1.tgz
-        version: https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.3.1/noah-ui-0.3.1.tgz(@types/react@19.3.3)(react@19.3.1)
+        specifier: https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.5.1/noah-ui-0.5.1.tgz
+        version: https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.5.1/noah-ui-0.5.1.tgz(@types/react@19.3.3)(react@19.3.1)
       '@tauri-apps/api':
         specifier: ^2.13.0
         version: 2.13.0
@@ -229,9 +229,9 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@noah/ui@https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.3.1/noah-ui-0.3.1.tgz':
-    resolution: {integrity: sha512-jy1ZZD6RG7YUVbLqZSFXoFcs/GY3T32aHLHsJUOiL60sOmser1GUtD7lJ9G0mjzuM5ONe7/y7L1LS/7NIu3MCQ==, tarball: https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.3.1/noah-ui-0.3.1.tgz}
-    version: 0.3.1
+  '@noah/ui@https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.5.1/noah-ui-0.5.1.tgz':
+    resolution: {integrity: sha512-0bldxY9utQh1jV4+fjNveZgT/VPStBcuKVEBj/WBedaxNXGqEMrRjpkVM0nRlKS4PRVqRAZm8gNhzk1+YmW7wQ==, tarball: https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.5.1/noah-ui-0.5.1.tgz}
+    version: 0.5.1
     peerDependencies:
       '@types/react': ^19.3.0
       react: ^19.3.0
@@ -986,7 +986,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@noah/ui@https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.3.1/noah-ui-0.3.1.tgz(@types/react@19.3.3)(react@19.3.1)':
+  '@noah/ui@https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.5.1/noah-ui-0.5.1.tgz(@types/react@19.3.3)(react@19.3.1)':
     dependencies:
       '@fontsource-variable/anuphan': 5.3.1
       react: 19.3.1

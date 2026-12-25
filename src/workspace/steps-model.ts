@@ -38,9 +38,10 @@ interface Payload {
   event?: { type?: unknown; record?: unknown };
 }
 
-/** Whether an event is one small step, which the Activity tab leaves to the Progress tab. */
+/** Whether an event is one small step or a count of tokens, which the Activity tab leaves to the Progress tab. */
 export function isStep(event: StoredEvent): boolean {
-  return (event.payload as Payload | null)?.event?.type === "step";
+  const type = (event.payload as Payload | null)?.event?.type;
+  return type === "step" || type === "tokens";
 }
 
 export function buildTimelines(events: readonly StoredEvent[]): Map<string, StepLine[]> {

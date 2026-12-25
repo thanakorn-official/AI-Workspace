@@ -98,6 +98,51 @@ pub enum ProviderEvent {
         tool: String,
         subject: String,
     },
+    /// What the call used, once the CLI says so. The parts do not overlap, except that `thinking` is
+    /// part of `output`.
+    Tokens {
+        tokens: TokenUse,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TokenUse {
+    pub input: u32,
+    pub cache_write: u32,
+    pub cache_read: u32,
+    pub output: u32,
+    pub thinking: u32,
+}
+
+impl TokenUse {
+    /// The numbers of a CLI's usage report by their names there, unless they are all missing or 0.
+    pub(crate) fn event(
+        usage: &Value,
+        [input, cache_write, cache_read, output, thinking]: [&str; 5],
+    ) -> Option<ProviderEvent> {
+        let number =
+            |name: &str| u32::try_from(usage[name].as_u64().unwrap_or(0)).unwrap_or(u32::MAX);
+        let tokens = Self {
+            input: number(input),
+            cache_write: number(cache_write),
+            cache_read: number(cache_read),
+            output: number(output),
+            thinking: number(thinking),
+        };
+        (tokens != Self::default()).then_some(ProviderEvent::Tokens { tokens })
+    }
+}
+
+impl std::ops::AddAssign for TokenUse {
+    fn add_assign(&mut self, more: Self) {
+        self.input = self.input.saturating_add(more.input);
+        self.cache_write = self.cache_write.saturating_add(more.cache_write);
+        self.cache_read = self.cache_read.saturating_add(more.cache_read);
+        self.output = self.output.saturating_add(more.output);
+        self.thinking = self.thinking.saturating_add(more.thinking);
+    }
 }
 
 impl ProviderEvent {

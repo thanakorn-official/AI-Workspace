@@ -9,6 +9,7 @@ mod data;
 mod programs;
 mod providers;
 mod runs;
+mod tokens;
 mod updates;
 mod workflows;
 
@@ -48,6 +49,8 @@ struct AppState {
     accounts: AccountHomes,
     chat: chat::ChatState,
     data: data::DataState,
+    /// Held while the CLIs' logs are read, so it happens once at a time.
+    reading_tokens: Mutex<()>,
 }
 
 /// Errors reach the window as plain text. They never carry secrets.
@@ -289,6 +292,7 @@ pub fn run() {
                 chat: chat::ChatState::new(source_env.clone(), accounts.clone()),
                 accounts,
                 data: data::DataState::default(),
+                reading_tokens: Mutex::default(),
                 source_env,
             });
             if test_dir().is_none() {
@@ -333,6 +337,7 @@ pub fn run() {
             chat::chat_cancel,
             chat::chat_clear,
             programs::open_noah_program,
+            tokens::token_report,
             updates::auto_update,
             updates::set_auto_update,
             updates::self_update_state,

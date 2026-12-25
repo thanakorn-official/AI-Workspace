@@ -11,7 +11,7 @@ use noah_core::agents::ProviderId;
 use serde_json::{Value, json};
 
 use crate::adapter::{
-    Adapter, Invocation, ProviderError, ProviderEvent, StreamParser, write_schema,
+    Adapter, Invocation, ProviderError, ProviderEvent, StreamParser, TokenUse, write_schema,
 };
 
 pub struct Antigravity;
@@ -106,6 +106,16 @@ impl StreamParser for AntigravityParser {
             {
                 self.conversation = Some(id.to_string());
                 emit(ProviderEvent::Session { id: id.to_string() });
+            }
+            let names = [
+                "input_tokens",
+                "",
+                "cache_read_tokens",
+                "output_tokens",
+                "thinking_tokens",
+            ];
+            if let Some(tokens) = TokenUse::event(&event["result"]["usage"], names) {
+                emit(tokens);
             }
             self.result = Some(event["result"].clone());
         }
@@ -270,5 +280,24 @@ mod tests {
             &mut |_| {},
         );
         assert!(failed.finish().is_err());
+    }
+
+    #[test]
+    fn reports_the_tokens_of_a_call_without_counting_any_twice() {
+        let mut found = Vec::new();
+        let line = json!({ "event": "result", "result": { "status": "SUCCESS", "usage": { "input_tokens": 278, "output_tokens": 4, "thinking_tokens": 1, "cache_read_tokens": 30214, "total_tokens": 282 } } });
+        AntigravityParser::default().line(&line.to_string(), &mut |event| {
+            if let ProviderEvent::Tokens { tokens } = event {
+                found.push(tokens);
+            }
+        });
+        let want = TokenUse {
+            input: 278,
+            cache_write: 0,
+            cache_read: 30214,
+            output: 4,
+            thinking: 1,
+        };
+        assert_eq!(found, [want]);
     }
 }

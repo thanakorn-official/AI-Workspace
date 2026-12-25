@@ -21873,7 +21873,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- noah-kit 0.1.0
+--- noah-kit 0.5.1
 License: MIT
 The package ships no license file; its license is the one named above.
 
@@ -49323,13 +49323,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- @noah/ui 0.3.1
+--- @noah/ui 0.5.1
 License: MIT
 
 [LICENSE]
 MIT License
 
-Copyright (c) 2026 NOAH contributors
+Copyright (c) 2026 Thanakorn Ruenayu (https://github.com/thanakorn-official)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

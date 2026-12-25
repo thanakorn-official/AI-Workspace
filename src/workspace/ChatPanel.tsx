@@ -9,6 +9,8 @@ import type { ModelInfo } from "../bindings/ModelInfo";
 import type { ProviderId } from "../bindings/ProviderId";
 import { api } from "../api";
 import { t } from "../i18n";
+import { TokenNote } from "../tokens/TokenNote";
+import type { TokenUse } from "../bindings/TokenUse";
 import { rustText } from "../i18n/rust-text";
 import { applySuggestion, clearChat, CLIS, isCli, openNoahProgram, pickProject, sendChat, setChatCli, stopChat, useStore } from "../state/store";
 import { Confirm, ProviderIcon, formatClock, modelLabel, providerName } from "../ui/common";
@@ -21,6 +23,7 @@ export function useChatShare(): [boolean, (value: boolean) => void] {
 }
 
 interface Meta {
+  tokens?: TokenUse;
   providerId?: string;
   modelId?: string;
   suggestedTask?: string | null;
@@ -61,6 +64,7 @@ function Message({ message }: { message: ChatMessage }) {
           <Answerer cli={meta.providerId} model={modelLabel(meta.modelId ?? "auto")} />
         ) : null}
         <time dateTime={message.createdAt}>{formatClock(message.createdAt)}</time>
+        {meta.tokens && <TokenNote use={meta.tokens} />}
       </div>
       <p className="chat-text">{message.role === "error" ? rustText(message.text) : message.text}</p>
       {suggestion && (

@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::adapter::{
     Adapter, CommandRecord, Invocation, LimitStatus, ProviderError, ProviderEvent, RateLimit,
-    StepKind, StepRecord, StreamParser, clip, holds_secrets, valid_session,
+    StepKind, StepRecord, StreamParser, TokenUse, clip, holds_secrets, valid_session,
 };
 
 pub struct Claude;
@@ -159,6 +159,16 @@ impl StreamParser for ClaudeParser {
             Some("assistant") => self.track_steps(&event, true, emit),
             Some("user") => self.track_steps(&event, false, emit),
             Some("result") => {
+                let names = [
+                    "input_tokens",
+                    "cache_creation_input_tokens",
+                    "cache_read_input_tokens",
+                    "output_tokens",
+                    "",
+                ];
+                if let Some(tokens) = TokenUse::event(&event["usage"], names) {
+                    emit(tokens);
+                }
                 if event["is_error"].as_bool() == Some(true) {
                     let text = event["result"].as_str().unwrap_or("error");
                     self.errors.push(crate::adapter::clip(text, 500));
@@ -579,5 +589,24 @@ mod tests {
         );
         assert_eq!(parser.finish().unwrap().0["reply"], "hi");
         assert!(ClaudeParser::default().finish().is_err());
+    }
+
+    #[test]
+    fn reports_the_tokens_of_a_call_without_counting_any_twice() {
+        let mut found = Vec::new();
+        let line = json!({ "type": "result", "result": "", "usage": { "input_tokens": 4, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 200, "output_tokens": 7, "service_tier": "standard" } });
+        ClaudeParser::default().line(&line.to_string(), &mut |event| {
+            if let ProviderEvent::Tokens { tokens } = event {
+                found.push(tokens);
+            }
+        });
+        let want = TokenUse {
+            input: 4,
+            cache_write: 30,
+            cache_read: 200,
+            output: 7,
+            thinking: 0,
+        };
+        assert_eq!(found, [want]);
     }
 }

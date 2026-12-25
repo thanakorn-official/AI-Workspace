@@ -19,6 +19,7 @@ import type { AccountList } from "./bindings/AccountList";
 import type { PriorityEntry } from "./bindings/PriorityEntry";
 import type { RunDetail } from "./bindings/RunDetail";
 import type { SessionSummary } from "./bindings/SessionSummary";
+import type { TokenReport } from "./bindings/TokenReport";
 import type { Usage } from "./bindings/Usage";
 import type { WorkflowDefinition } from "./bindings/WorkflowDefinition";
 import type { WorkflowIssue } from "./bindings/WorkflowIssue";
@@ -50,6 +51,8 @@ export interface RunErrorEvent {
 
 export const api = {
   appOverview: () => invoke<Overview>("app_overview"),
+  /** `null` days for everything; `read` looks for what is new in the logs first. */
+  tokenReport: (days: number | null, read: boolean) => invoke<TokenReport>("token_report", { days, read }),
   importNoah1: () => invoke<ImportReport>("import_noah1"),
   /** Each opens the system's file dialog; `null` when the user cancels. */
   backupData: (suggestedName: string) => invoke<string | null>("backup_data", { suggestedName }),

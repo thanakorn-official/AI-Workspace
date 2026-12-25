@@ -508,10 +508,6 @@ select:disabled {
   text-overflow: ellipsis;
 }
 
-.rail-logo {
-  border-radius: var(--r-md);
-}
-
 .rail .logo-button {
   min-height: 40px;
   padding: 0 6px;
@@ -535,7 +531,7 @@ select:disabled {
     padding: 0;
   }
 
-  .rail button span,
+  .rail button span:not(.ui-moai),
   .rail-heading {
     position: absolute;
     width: 1px;
@@ -605,6 +601,13 @@ select:disabled {
 
 .dialog h2 {
   font-size: var(--fs-lg);
+}
+
+.dialog > header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .dialog-body {
@@ -4376,3 +4379,57 @@ button {
 @media (prefers-reduced-motion: reduce) {
   .step[data-kind="working"]::before { animation: none; }
 }
+
+/* ----- tokens. One colour per CLI, the same in every view; the order keeps neighbours apart. */
+
+.tokens-page {
+  --codex: light-dark(#257de0, #338ced);
+  --claude: light-dark(#f47230, #e76624);
+  --antigravity: light-dark(#00b894, #00a888);
+  --gemini: light-dark(#f2a600, #d28e05);
+  --copilot: light-dark(#ee7fac, #e24d8b);
+
+  overflow: auto;
+}
+
+.tokens-page > div { display: grid; gap: 28px; max-width: 1040px; padding: 24px 28px 48px; container-type: inline-size; }
+.tokens-page section { display: grid; gap: var(--space-3); min-width: 0; }
+.token-sums { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 40px; margin: 0; }
+.token-sums dt { color: var(--text-2); }
+.token-sums dd { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.3; }
+.token-sums div:first-child dd { font-size: 48px; font-weight: 700; line-height: 1.1; }
+.token-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--text-2); }
+[data-cli]::before { content: ""; display: inline-block; flex: none; width: 10px; height: 10px; margin-right: 7px; background: var(--cli); border-radius: 3px; }
+[data-cli="codex"] { --cli: var(--codex); }
+[data-cli="claude"] { --cli: var(--claude); }
+[data-cli="antigravity"] { --cli: var(--antigravity); }
+[data-cli="gemini"] { --cli: var(--gemini); }
+[data-cli="copilot"] { --cli: var(--copilot); }
+.token-chart { display: grid; grid-template: 190px 18px / auto minmax(0, 1fr); gap: 6px 10px; font-size: var(--fs-sm); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.token-axis { position: relative; min-width: 38px; }
+.token-axis span { position: absolute; right: 0; transform: translateY(50%); line-height: 1; white-space: nowrap; }
+.token-plot { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border-radius: 6px; }
+.token-plot > i { position: absolute; inset-inline: 0; height: 1px; background: var(--line); }
+.token-day { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; }
+.token-day[data-chosen] { background: color-mix(in oklab, var(--ink) 7%, transparent); border-radius: 4px; }
+.token-day b { width: min(24px, 72%); min-height: 1px; background: var(--cli); }
+.token-day b::before { display: none; }
+.token-day b:first-child { border-radius: 4px 4px 0 0; }
+.token-under { grid-column: 2; position: relative; }
+.token-under span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.token-tip { position: absolute; z-index: 1; bottom: calc(100% - 40px); display: grid; gap: 2px; padding: 9px 13px; color: var(--text); background: var(--field); border-radius: 10px; box-shadow: 0 0 0 1px var(--line), var(--shadow-float); white-space: nowrap; pointer-events: none; }
+.token-tip span { display: flex; align-items: baseline; }
+.token-tip em { margin-left: auto; padding-left: 18px; font-style: normal; font-weight: 600; }
+.token-table { overflow-x: auto; }
+.token-table :is(th, td):not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.token-table :is(th, td):first-child { padding-left: 0; }
+.token-table tbody th { font-weight: 560; overflow-wrap: anywhere; }
+.token-table tbody .inline-icon { gap: 8px; }
+.token-folders { display: grid; grid-template-columns: fit-content(38%) minmax(0, 1fr) auto; gap: 9px 14px; align-items: center; }
+.token-folders li { display: contents; }
+.token-folders span { overflow-wrap: anywhere; }
+.token-folders strong { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.token-folders b { height: 14px; min-width: 2px; background: var(--stone-dark); border-radius: 0 4px 4px 0; }
+.tokens-page summary { cursor: pointer; color: var(--text-2); }
+.tokens-page details .token-table { max-height: 320px; margin-top: 8px; overflow: auto; }
+.token-about { display: grid; gap: 4px; max-width: 75ch; padding-top: 14px; border-top: 1px solid var(--line); }

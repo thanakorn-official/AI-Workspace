@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::adapter::{
     Adapter, CommandRecord, Invocation, ProviderError, ProviderEvent, StepKind, StepRecord,
-    StreamParser, valid_session, write_schema,
+    StreamParser, TokenUse, valid_session, write_schema,
 };
 
 pub struct Codex;
@@ -175,6 +175,22 @@ impl StreamParser for CodexParser {
                     _ => {}
                 }
             }
+            Some("turn.completed") => {
+                let names = [
+                    "input_tokens",
+                    "",
+                    "cached_input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens",
+                ];
+                if let Some(ProviderEvent::Tokens { mut tokens }) =
+                    TokenUse::event(&event["usage"], names)
+                {
+                    // Codex counts what came from the cache as input too.
+                    tokens.input = tokens.input.saturating_sub(tokens.cache_read);
+                    emit(ProviderEvent::Tokens { tokens });
+                }
+            }
             Some("error") | Some("turn.failed") => {
                 let message = event["message"]
                     .as_str()
@@ -288,5 +304,24 @@ mod tests {
         assert!(record.failed);
         assert_eq!(record.exit_code, Some(101));
         assert_eq!(parser.finish().unwrap().0, json!({ "summary": "ok" }));
+    }
+
+    #[test]
+    fn reports_the_tokens_of_a_call_without_counting_any_twice() {
+        let mut found = Vec::new();
+        let line = json!({ "type": "turn.completed", "usage": { "input_tokens": 100, "cached_input_tokens": 60, "output_tokens": 9, "reasoning_output_tokens": 5 } });
+        CodexParser::default().line(&line.to_string(), &mut |event| {
+            if let ProviderEvent::Tokens { tokens } = event {
+                found.push(tokens);
+            }
+        });
+        let want = TokenUse {
+            input: 40,
+            cache_write: 0,
+            cache_read: 60,
+            output: 9,
+            thinking: 5,
+        };
+        assert_eq!(found, [want]);
     }
 }

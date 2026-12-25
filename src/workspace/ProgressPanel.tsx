@@ -8,6 +8,8 @@ import { StatusChip } from "../ui/common";
 import { buildProgress, reasonKind, type Phase, type ProgressEntry } from "./progress-model";
 import { useNames } from "./ActivityPanel";
 import type { Names } from "./activity-model";
+import { TokenNote } from "../tokens/TokenNote";
+import { tokensOf, type TokenUse } from "../tokens/tokens-model";
 import { StepTimeline, type WorkingTool } from "./StepTimeline";
 import { PLANNING, buildTimelines, type StepLine } from "./steps-model";
 
@@ -82,7 +84,7 @@ function Steps({ lines, working, busy, names }: { lines: readonly StepLine[]; wo
   );
 }
 
-function Row({ entry, lines, working, names, onSelect }: { entry: ProgressEntry; lines: readonly StepLine[]; working: WorkingTool | undefined; names: Names; onSelect: (taskId: string) => void }) {
+function Row({ entry, tokens, lines, working, names, onSelect }: { entry: ProgressEntry; tokens: TokenUse | undefined; lines: readonly StepLine[]; working: WorkingTool | undefined; names: Names; onSelect: (taskId: string) => void }) {
   const { task, phase, reason, attempts } = entry;
   const failedAttempts = attempts.filter((attempt) => attempt.outcome === "failed" && attempt.reason !== "");
   return (
@@ -93,6 +95,7 @@ function Row({ entry, lines, working, names, onSelect }: { entry: ProgressEntry;
           <button type="button" className="link" onClick={() => onSelect(task.taskId)}>{task.task.title}</button>
           <StatusChip status={task.status} />
           {task.attempt > 0 && <span className="hint">{t("progress.attempt", { attempt: task.attempt })}</span>}
+          {tokens && <TokenNote use={tokens} />}
         </div>
         {phase === "failed" && reason !== "" && <Reason text={reason} />}
         {phase === "stopped" && reason !== "" && <p className="hint">{rustText(reason)}</p>}
@@ -125,6 +128,7 @@ export function ProgressPanel({ onSelectTask }: { onSelectTask: (taskId: string)
   const names = useNames();
   const timelines = useMemo(() => buildTimelines(events ?? []), [events]);
   const progress = useMemo(() => buildProgress(tasks ?? [], events ?? []), [tasks, events]);
+  const tokens = useMemo(() => tokensOf(events ?? []), [events]);
   const planning = session?.status === "planning";
   const planLines = timelines.get(PLANNING) ?? NO_LINES;
   const plan = (planning || planLines.length > 0) && (
@@ -134,7 +138,7 @@ export function ProgressPanel({ onSelectTask }: { onSelectTask: (taskId: string)
         <li className="progress-row" data-plan="" data-phase={planning ? "working" : "passed"}>
           <span className="progress-icon" data-phase={planning ? "working" : "passed"}><PhaseIcon phase={planning ? "working" : "passed"} /></span>
           <div className="progress-body">
-            <div className="progress-line"><strong>{t("progress.planTitle")}</strong></div>
+            <div className="progress-line"><strong>{t("progress.planTitle")}</strong>{tokens.byTask.has(PLANNING) && <TokenNote use={tokens.byTask.get(PLANNING)!} />}</div>
             <Steps lines={planLines} working={working[PLANNING]} busy={planning} names={names} />
           </div>
         </li>
@@ -155,6 +159,7 @@ export function ProgressPanel({ onSelectTask }: { onSelectTask: (taskId: string)
           {PHASES.filter((phase) => counts[phase] > 0).map((phase) => (
             <li key={phase} data-phase={phase}><b>{counts[phase]}</b> {t(PHASE_LABEL[phase])}</li>
           ))}
+          {tokens.byTask.size > 0 && <li><TokenNote use={tokens.all} /></li>}
         </ul>
       </div>
       {runFailed && counts.failed === 0 && session?.status === "failed" && <p className="hint">{t("progress.runFailedNoTask")}</p>}
@@ -164,7 +169,7 @@ export function ProgressPanel({ onSelectTask }: { onSelectTask: (taskId: string)
         return (
           <section key={phase} className="progress-group" data-phase={phase}>
             <h3>{t(PHASE_LABEL[phase])} <span className="hint">{entries.length}</span></h3>
-            <ul>{entries.map((entry) => <Row key={entry.task.taskId} entry={entry} lines={timelines.get(entry.task.taskId) ?? NO_LINES} working={working[entry.task.taskId]} names={names} onSelect={onSelectTask} />)}</ul>
+            <ul>{entries.map((entry) => <Row key={entry.task.taskId} entry={entry} tokens={tokens.byTask.get(entry.task.taskId)} lines={timelines.get(entry.task.taskId) ?? NO_LINES} working={working[entry.task.taskId]} names={names} onSelect={onSelectTask} />)}</ul>
           </section>
         );
       })}

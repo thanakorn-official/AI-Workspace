@@ -22,7 +22,7 @@ import { rustText } from "../i18n/rust-text";
 
 export const CLIS: readonly ProviderId[] = ["claude_code", "codex_cli", "antigravity"];
 export const isCli = (id: string): id is ProviderId => (CLIS as readonly string[]).includes(id);
-export type Page = "workspace" | "chat" | "agents" | "settings";
+export type Page = "workspace" | "chat" | "agents" | "tokens" | "settings";
 export type Theme = "auto" | "light" | "dark";
 export type SettingsSection = "clis" | "appearance" | "updates" | "data";
 export type AgentsTab = "agents" | "teams" | "workflows";

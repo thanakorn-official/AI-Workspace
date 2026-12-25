@@ -175,8 +175,12 @@ const project = join(temp, "lemon-stand");
 for (const dir of [bin, join(temp, "tmp"), join(temp, "local"), join(temp, "roaming"), join(temp, "data"), join(temp, "webview"), project]) mkdirSync(dir, { recursive: true });
 copyFileSync(FAKE, join(bin, process.platform === "win32" ? "claude.exe" : "claude"));
 writeFileSync(join(bin, "noah-fake-scenario.json"), JSON.stringify(scenario(false)));
+// What Claude Code answered in a terminal today, as its own log keeps it: 10 + 200 + 1040 tokens used.
+const cliLog = join(home, ".claude", "projects", "shop");
+mkdirSync(cliLog, { recursive: true });
+writeFileSync(join(cliLog, "s1.jsonl"), `${JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), cwd: join(temp, "shop"), message: { id: "m1", model: "claude-e2e", content: [{ type: "text", text: "kept to itself" }], usage: { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 3000, output_tokens: 1040 } } })}\n`);
 // A stand-in for NOAH's Chat program, where its installer would put it. It notes that it was started.
-const chatFolder = join(temp, "local", "NOAH Chat");
+const chatFolder = join(temp, "local", "Chat");
 mkdirSync(chatFolder, { recursive: true });
 copyFileSync(FAKE, join(chatFolder, "noah-chat.exe"));
 writeFileSync(join(chatFolder, "noah-fake-scenario.json"), JSON.stringify({ stdin: "none" }));
@@ -220,12 +224,12 @@ async function launch() {
   }
   const page = await connect(PORT);
   await page.send("Emulation.setDeviceMetricsOverride", { width: 1500, height: 940, deviceScaleFactor: 1, mobile: false });
-  must("window opened", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 6`, 30_000));
+  must("window opened", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000));
   if (await page.ev(`localStorage.getItem("noah.language") !== "en"`)) {
     // The checks read English labels; the first start would otherwise follow the system language.
     await page.ev(`localStorage.setItem("noah.language", "en"); localStorage.setItem("noah.theme", "light"); location.reload(); 1`);
     await page.sleep(500);
-    must("window reloaded in English", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 6`, 30_000));
+    must("window reloaded in English", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000));
   }
   // NOAH ships no team. Runs work with the teams the user picks, so one team holds every agent.
   if (!(await page.invoke("list_teams", {})).some((team) => team.id === "e2e-crew")) {
@@ -233,7 +237,7 @@ async function launch() {
     await page.invoke("save_team", { team: { id: "e2e-crew", name: "E2E crew", description: "Every agent, for the tests.", icon: "users", enabled: true, levels: [{ name: "All agents", agentIds: agents.map((agent) => agent.id) }], builtIn: false } });
     await page.ev(`location.reload(); 1`);
     await page.sleep(500);
-    must("window reloaded with the team", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 6`, 30_000));
+    must("window reloaded with the team", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000));
   }
   return page;
 }
@@ -786,7 +790,7 @@ try {
       await page.invoke("save_agent", { agent: { ...base, id: `scroll-${i}`, name: `Scroll ${String(i).padStart(2, "0")}`, builtIn: false }, create: true });
     }
     await page.ev(`location.reload(); 1`);
-    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 6`, 30_000);
+    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000);
     await page.click(`document.querySelector(".rail [data-page=agents]")`);
     must("the long list scrolls", await page.waitFor(`(() => { const m = document.querySelector(".page-main"); return document.querySelectorAll(".agent-card[data-agent]").length >= 45 && m.scrollHeight > m.clientHeight + 200; })()`));
     const geo = await page.ev(`(() => { const m = document.querySelector(".page-main").getBoundingClientRect(); const c = document.querySelector(".agent-card[data-agent]").getBoundingClientRect(); return { x0: Math.round(c.left + 40), y0: Math.round(c.top + 4), x1: Math.round(c.left + 60), y1: Math.round(m.bottom - 12) }; })()`);
@@ -804,7 +808,7 @@ try {
     await page.ev(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); 1`);
     for (let i = 0; i < 30; i += 1) await page.invoke("delete_agent", { id: `scroll-${i}` });
     await page.ev(`location.reload(); 1`);
-    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 6`, 30_000);
+    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000);
     await page.click(`document.querySelector(".rail [data-page=agents]")`);
     must("the extra agents are gone again", await page.waitFor(`document.querySelectorAll(".agent-card[data-agent]").length === 15`));
   }
@@ -821,6 +825,11 @@ try {
   check("the editor has no Level field", await page.ev(`![...document.querySelectorAll(".editor .form-row > label")].some((l) => l.textContent === "Level")`));
   check("there is no Leader agent", !(await page.invoke("list_agents", {})).some((agent) => agent.id === "leader"));
   check("the sidebar lists Agents, Teams and Workflows as pages of their own", await page.ev(`["agents", "teams", "workflows"].every((name) => !!document.querySelector(".rail [data-page=" + name + "]"))`));
+  // Tokens: what a CLI used in a terminal is counted from its log, and nothing it wrote is shown.
+  await page.click(`document.querySelector(".rail [data-page=tokens]")`);
+  check("the Tokens page counts the answer in the log of Claude Code", await page.waitFor(`/^1[.,]25\\d?k$|^1,250$/i.test(document.querySelector(".token-sums dd")?.textContent ?? "") && document.querySelector(".tokens-page").textContent.includes("claude-e2e")`, 20_000), await page.ev(`document.querySelector(".token-sums")?.textContent ?? document.querySelector(".tokens-page")?.textContent`));
+  check("the Tokens page names the folder and shows no words of the answer", await page.ev(`document.querySelector(".token-folders").textContent.includes("shop") && !document.body.textContent.includes("kept to itself")`));
+  writeFileSync(join(shots, "tokens.png"), await page.screenshot());
   // Teams: a team of the user's own can be made, saved and deleted.
   await page.click(`document.querySelector(".rail [data-page=teams]")`);
   check("a long team scrolls so its last level can be reached above the window's bottom edge",
@@ -993,7 +1002,7 @@ try {
     check("restore asks first and says what the backup holds", question, await page.ev(`document.querySelector("dialog[open]")?.textContent ?? ""`));
     await page.click(`document.querySelector("dialog[open] .dialog-actions button:last-child")`);
     await page.sleep(1500);
-    must("window reloaded after the restore", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 6`, 30_000));
+    must("window reloaded after the restore", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000));
     const back = await page.invoke("list_workflows", { project });
     check("restore brought back the deleted workflow", back.length === 1 && back[0].id === kept.id);
     check("the replaced data was kept in backups/", readdirSync(join(temp, "data", "backups")).some((name) => name.startsWith("noah-before-restore-")));
@@ -1032,7 +1041,7 @@ try {
     await page.click(`document.querySelector(".rail [data-page=workspace]")`);
     await page.click(`document.querySelector(".project-bar .back")`).catch(() => {});
     await page.ev(`location.reload(); 1`);
-    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 6`, 30_000);
+    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000);
     await page.click(`document.querySelector(".project-bar .back")`).catch(() => {});
     must("Home lists both projects", await page.waitFor(`document.querySelectorAll(".project-cards [data-project]").length === 2`));
     const names = () => page.ev(`[...document.querySelectorAll(".project-card-title")].map((n) => n.textContent)`);

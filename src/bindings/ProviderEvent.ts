@@ -2,8 +2,9 @@
 import type { CommandRecord } from "./CommandRecord";
 import type { RateLimit } from "./RateLimit";
 import type { StepRecord } from "./StepRecord";
+import type { TokenUse } from "./TokenUse";
 
 /**
  * Something that happened during a call, shown live in the Agent Tree and saved to the run log.
  */
-export type ProviderEvent = { "type": "text", text: string, } | { "type": "session", id: string, } | { "type": "rate_limit", limit: RateLimit, } | { "type": "command", record: CommandRecord, } | { "type": "step", record: StepRecord, } | { "type": "working", tool: string, subject: string, };
+export type ProviderEvent = { "type": "text", text: string, } | { "type": "session", id: string, } | { "type": "rate_limit", limit: RateLimit, } | { "type": "command", record: CommandRecord, } | { "type": "step", record: StepRecord, } | { "type": "working", tool: string, subject: string, } | { "type": "tokens", tokens: TokenUse, };

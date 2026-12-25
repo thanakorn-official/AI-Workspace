@@ -33,13 +33,15 @@ pub enum Opened {
 /// Where the installers put the programs, below the user's local application data.
 fn find(local: &Path, program: NoahProgram) -> Option<(Opened, PathBuf)> {
     let noah = local.join("NOAH").join("noah-hub.exe");
-    let chat = local.join("NOAH Chat").join("noah-chat.exe");
+    // It was called "NOAH Chat" until 1.0.2, and a copy from then is updated where it is.
+    let chat = ["Chat", "NOAH Chat"].map(|folder| local.join(folder).join("noah-chat.exe"));
+    let chat = chat.into_iter().find(|exe| exe.is_file());
     let (asked, instead) = match program {
-        NoahProgram::Noah => (noah, None),
+        NoahProgram::Noah => (Some(noah), None),
         NoahProgram::Chat => (chat, Some(noah)),
     };
-    if asked.is_file() {
-        return Some((Opened::Program, asked));
+    if let Some(exe) = asked.filter(|exe| exe.is_file()) {
+        return Some((Opened::Program, exe));
     }
     instead
         .filter(|exe| exe.is_file())
@@ -88,6 +90,8 @@ mod tests {
         assert_eq!(found(NoahProgram::Noah), (Opened::Program, noah));
 
         let chat = put("NOAH Chat", "noah-chat.exe");
+        assert_eq!(found(NoahProgram::Chat), (Opened::Program, chat));
+        let chat = put("Chat", "noah-chat.exe");
         assert_eq!(found(NoahProgram::Chat), (Opened::Program, chat));
     }
 }

@@ -12,6 +12,11 @@ coordinates the official AI CLIs you are already signed in to: Claude Code, Code
   <img src="docs/pictures/workspace-light.png" alt="AI Workspace showing a finished run as a tree: the Orchestrator, its agents and their tasks" width="860">
 </picture>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/tokens-dark.png">
+  <img src="docs/pictures/tokens-light.png" alt="The Tokens page: a column for each day of a month, coloured by CLI, above a table of models" width="860">
+</picture>
+
 AI Workspace is an Extension of [NOAH](https://github.com/thanakorn-official/NOAH), which installs it,
 keeps it up to date and connects your AI providers. It also works on its own.
 
@@ -29,6 +34,10 @@ keeps it up to date and connects your AI providers. It also works on its own.
 - **Agents:**
   - the agents in each group: instructions, CLI, model, effort, tools and allowed paths;
   - a **Workflows** tab for drawing your own run as steps, with review steps and decisions.
+- **Tokens:** how many tokens the AI CLIs on this computer used, by day, model and folder, whether they
+  were started here or in a terminal. It reads the logs that Claude Code, Codex, Antigravity, Gemini CLI
+  and Copilot CLI keep, only on this computer, and takes numbers, model names and folders from them.
+  Tasks and answers in this app say what they used too.
 - **Settings:**
   - CLIs: whether each one is installed and signed in, how much of its limits is used, and
     its models;
@@ -91,6 +100,7 @@ src-tauri/crates/noah-store  SQLite, migrations, backups, export, NOAH 1 import
 src-tauri/crates/noah-gitops checkpoints, snapshots, changes, restore, path scopes
 src-tauri/crates/noah-providers  CLI runner, Claude Code / Codex / Antigravity adapters, fake CLI
 src-tauri/crates/noah-engine the task engine
+src-tauri/crates/noah-tokens the tokens in the logs of the CLIs
 scripts/e2e/                 end-to-end and installer tests
 ```
 
@@ -116,3 +126,9 @@ scripts/e2e/                 end-to-end and installer tests
 - No operating-system sandbox around the CLIs. The history database is not encrypted. The
   installer has no Windows publisher certificate.
 - Windows only.
+
+## Author
+
+© 2026 Thanakorn Ruenayu ([@thanakorn-official](https://github.com/thanakorn-official)). The code is under
+the [MIT licence](LICENSE): you may use it, and have to keep the names in it. AI Workspace began as a
+rewrite of Yoke, whose notice is kept there.

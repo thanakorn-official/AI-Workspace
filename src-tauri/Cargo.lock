@@ -2200,7 +2200,7 @@ dependencies = [
 
 [[package]]
 name = "noah"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "noah-core",
  "noah-engine",
@@ -2208,6 +2208,7 @@ dependencies = [
  "noah-kit",
  "noah-providers",
  "noah-store",
+ "noah-tokens",
  "reqwest",
  "rfd",
  "serde",
@@ -2224,7 +2225,7 @@ dependencies = [
 
 [[package]]
 name = "noah-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2234,7 +2235,7 @@ dependencies = [
 
 [[package]]
 name = "noah-engine"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "futures-util",
  "noah-core",
@@ -2251,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "noah-gitops"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "tempfile",
@@ -2261,20 +2262,21 @@ dependencies = [
 
 [[package]]
 name = "noah-kit"
-version = "0.1.0"
-source = "git+https://github.com/thanakorn-official/NOAH?rev=d8561689e10967063b7b2a40a3ced55fadd0a815#d8561689e10967063b7b2a40a3ced55fadd0a815"
+version = "0.5.1"
+source = "git+https://github.com/thanakorn-official/NOAH?rev=66651e85edfe35d0d28975a71b9110ede91f7873#66651e85edfe35d0d28975a71b9110ede91f7873"
 dependencies = [
  "serde",
  "serde_json",
  "tauri",
  "tauri-plugin-updater",
  "tokio",
+ "windows",
  "winreg 0.55.0",
 ]
 
 [[package]]
 name = "noah-providers"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "noah-core",
  "serde",
@@ -2288,9 +2290,22 @@ dependencies = [
 
 [[package]]
 name = "noah-store"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "noah-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "ts-rs",
+]
+
+[[package]]
+name = "noah-tokens"
+version = "2.1.0"
+dependencies = [
  "rusqlite",
  "serde",
  "serde_json",

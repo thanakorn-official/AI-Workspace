@@ -49,7 +49,7 @@ try {
     }
   }
   const page = await connect(PORT);
-  await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 6`, 30_000);
+  await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000);
   // A big roster, like an imported CSV: long names must not make any page wider than the window.
   if (process.env.NOAH_SHOTS_MANY) {
     const all = await page.invoke("list_agents", {});
@@ -67,7 +67,7 @@ try {
   for (const theme of (process.env.NOAH_SHOTS_THEMES ?? "light,dark").split(",")) {
     await page.ev(`localStorage.setItem("noah.language", ${JSON.stringify(language)}); localStorage.setItem("noah.theme", ${JSON.stringify(theme)}); location.reload(); 1`);
     await page.sleep(800);
-    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 6`, 30_000);
+    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000);
     for (const [width, height] of (process.env.NOAH_SHOTS_WIDTHS ?? "620,900,1280,1920").split(",").map((w) => [Number(w), 800])) {
       await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       const shot = async (name) => {
