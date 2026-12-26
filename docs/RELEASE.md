@@ -21,6 +21,7 @@ you will ship:
 
 ```powershell
 pnpm e2e
+pnpm e2e:pcs
 pnpm e2e:installer
 ```
 

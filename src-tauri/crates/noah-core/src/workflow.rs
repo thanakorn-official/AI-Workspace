@@ -710,6 +710,7 @@ pub fn plan(workflow: &WorkflowDefinition, requirement: &str) -> Result<PlanResu
         })
         .collect();
     let plan = PlanResult {
+        notes: Vec::new(),
         goal: requirement.trim().chars().take(4_000).collect(),
         tasks,
     };

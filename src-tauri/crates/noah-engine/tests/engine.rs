@@ -9,9 +9,13 @@ use std::time::{Duration, Instant};
 
 use noah_core::agents::{AgentDefinition, ProviderId, default_agents};
 use noah_core::results::{AgentResult, InvocationKind};
+use noah_core::setup::{RunProject, RunSetup};
 use noah_core::status::{SessionStatus, TaskStatus};
 use noah_core::workflow::WorkflowDefinition;
-use noah_engine::{AgentCaller, CallRequest, Engine, EngineError, EngineEvent, RunOptions};
+use noah_engine::{
+    AgentCaller, CallRequest, Engine, EngineError, EngineEvent, Login, RunAccount, RunAccounts,
+    RunOptions,
+};
 use noah_gitops::Git;
 use noah_providers::fallback::PriorityEntry;
 use noah_providers::{Outcome, ProviderError, ProviderEvent};
@@ -61,6 +65,7 @@ struct Call {
     model: Option<String>,
     /// Whether this call may run commands.
     commands: bool,
+    login: Login,
 }
 
 type Handler = dyn Fn(&Call, usize) -> Action + Send + Sync;
@@ -98,6 +103,7 @@ impl AgentCaller for Scripted {
             provider: request.agent.provider_id,
             model: request.model.clone(),
             commands: request.allow_shell,
+            login: request.login.clone(),
         };
         let now = self.busy.fetch_add(1, Ordering::SeqCst) + 1;
         self.most_busy.fetch_max(now, Ordering::SeqCst);
@@ -208,15 +214,19 @@ fn world() -> World {
     let store = Store::open(&data.path().join("noah.sqlite")).unwrap();
     World {
         project,
-        _data: data,
         lanes: tempfile::tempdir().unwrap(),
         busy: Arc::new(AtomicUsize::new(0)),
         most_busy: Arc::new(AtomicUsize::new(0)),
         held_up: Arc::new(AtomicU64::new(0)),
         store: Arc::new(Mutex::new(store)),
-        git: Arc::new(Git::find(std::env::var("PATH").ok().as_deref()).unwrap()),
+        git: Arc::new(
+            Git::find(std::env::var("PATH").ok().as_deref())
+                .unwrap()
+                .with_stores(data.path().join("snapshots")),
+        ),
         calls: Arc::new(Mutex::new(Vec::new())),
         events: Arc::new(Mutex::new(Vec::new())),
+        _data: data,
     }
 }
 
@@ -2413,4 +2423,659 @@ async fn a_task_nobody_can_take_fails_and_says_why() {
         task.detail,
         "No enabled agent can take this task. Enable one on the Agents page, then retry."
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the user settled for the project
+
+/// Makes the project folder one that holds two repositories and one without a commit.
+fn with_repositories(world: &World) {
+    let folder = world.project.path();
+    std::fs::remove_dir_all(folder.join(".git")).unwrap();
+    for name in ["shop", "api"] {
+        let dir = folder.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        raw_git(&dir, &["init", "-q"]);
+        std::fs::write(dir.join("main.txt"), "v1\n").unwrap();
+        raw_git(&dir, &["add", "-A"]);
+        raw_git(&dir, &["commit", "-q", "-m", "first"]);
+    }
+    std::fs::create_dir_all(folder.join("fresh")).unwrap();
+    raw_git(&folder.join("fresh"), &["init", "-q"]);
+}
+
+fn projects(list: &[(&str, bool)]) -> RunSetup {
+    RunSetup {
+        projects: list
+            .iter()
+            .map(|(path, may_change)| RunProject {
+                path: path.to_string(),
+                name: path.to_string(),
+                own_git: true,
+                may_change: *may_change,
+            })
+            .collect(),
+        ..RunSetup::default()
+    }
+}
+
+fn account(provider_id: ProviderId, id: &str) -> RunAccount {
+    RunAccount {
+        provider_id,
+        id: id.into(),
+        name: format!("{id}@example.invalid"),
+        login: Login::Folder(PathBuf::from(id)),
+    }
+}
+
+fn missing(summary: &str) -> Value {
+    json!({
+        "verdict": "FAIL", "summary": summary, "acceptanceCriteria": [],
+        "findings": [{ "severity": "high", "file": null, "description": summary, "requiredCorrection": "Add it." }]
+    })
+}
+
+/// Whether a call is the check of the whole request, not of one task.
+fn checks_whole(call: &Call) -> bool {
+    call.kind == InvocationKind::Review && call.data["task"]["title"] == "The whole request"
+}
+
+#[tokio::test]
+async fn work_in_several_repositories_runs_side_by_side_and_is_undone_together() {
+    let world = world();
+    with_repositories(&world);
+    let engine = world.engine(|call, _| match call.kind {
+        InvocationKind::Plan => answer(plan(vec![
+            task(
+                "t-shop",
+                "text-processing",
+                "easy",
+                &["shop/**"],
+                &[],
+                json!([{ "type": "git_diff_nonempty" }]),
+            ),
+            task(
+                "t-api",
+                "text-processing",
+                "easy",
+                &["api/**"],
+                &[],
+                json!([{ "type": "file_contains", "path": "api/main.txt", "text": "v2" }]),
+            ),
+            task(
+                "t-fresh",
+                "text-processing",
+                "easy",
+                &["fresh/**"],
+                &[],
+                json!([{ "type": "file_exists", "path": "fresh/new.txt" }]),
+            ),
+        ])),
+        _ => match call.data["task"]["id"].as_str().unwrap() {
+            "t-shop" => edit(vec![("shop/main.txt", "v2 shop\n")], "shop"),
+            "t-api" => edit(
+                vec![("api/main.txt", "v2 api\n"), ("api/more.txt", "more\n")],
+                "api",
+            ),
+            _ => edit(vec![("fresh/new.txt", "new\n")], "fresh"),
+        },
+    });
+    let id = engine
+        .create_run(world.project.path(), "all of it")
+        .unwrap();
+    let status = engine
+        .run(&id, &RunOptions::new(orchestrator()))
+        .await
+        .unwrap();
+    assert_eq!(status, SessionStatus::Completed);
+    assert_eq!(world.read("shop/main.txt").unwrap(), "v2 shop\n");
+    assert_eq!(world.read("api/more.txt").unwrap(), "more\n");
+    assert_eq!(world.read("fresh/new.txt").unwrap(), "new\n");
+    for task in ["t-shop", "t-api", "t-fresh"] {
+        let workers = world.workers(task);
+        assert_eq!(workers.len(), 1);
+        assert!(
+            !world.in_project(&workers[0]),
+            "side by side, in a worktree"
+        );
+        assert!(!workers[0].workdir.exists());
+    }
+    assert!(!world.project.path().join(".git").exists());
+
+    engine.undo(&id).unwrap();
+    assert_eq!(world.read("shop/main.txt").unwrap(), "v1\n");
+    assert_eq!(world.read("api/main.txt").unwrap(), "v1\n");
+    assert!(world.read("api/more.txt").is_none() && world.read("fresh/new.txt").is_none());
+    for name in ["shop", "api"] {
+        let dir = world.project.path().join(name);
+        assert_eq!(raw_git(&dir, &["status", "--porcelain"]), "");
+    }
+}
+
+#[tokio::test]
+async fn a_crash_in_a_folder_of_repositories_is_recovered() {
+    let world = world();
+    with_repositories(&world);
+    let handler = |call: &Call, _: usize| match call.kind {
+        InvocationKind::Plan => answer(plan(vec![task(
+            "t",
+            "text-processing",
+            "easy",
+            &["shop/**"],
+            &[],
+            json!([]),
+        )])),
+        _ => edit(vec![("shop/main.txt", "half\n")], "x"),
+    };
+    let engine = world.engine(handler);
+    let id = engine.create_run(world.project.path(), "x").unwrap();
+    // What a kill in the middle of the attempt leaves behind.
+    let repo = world.git.open(world.project.path(), true).unwrap();
+    let base = repo.snapshot("base").unwrap();
+    let reference = repo.keep(&format!("checkpoints/{id}"), &base).unwrap();
+    {
+        let mut store = world.store.lock().unwrap();
+        store.set_checkpoint(&id, &reference).unwrap();
+        store.move_session(&id, SessionStatus::Planning).unwrap();
+        let one = plan(vec![task(
+            "t",
+            "text-processing",
+            "easy",
+            &["shop/**"],
+            &[],
+            json!([]),
+        )]);
+        store
+            .save_plan(&id, &serde_json::from_value(one).unwrap(), &[])
+            .unwrap();
+        store.move_session(&id, SessionStatus::Executing).unwrap();
+        store
+            .move_task(&id, "t", TaskStatus::Assigned, None)
+            .unwrap();
+        store.begin_attempt(&id, "t", "a", &base, None).unwrap();
+        store
+            .move_task(&id, "t", TaskStatus::Running, None)
+            .unwrap();
+    }
+    std::fs::write(world.project.path().join("shop/main.txt"), "half\n").unwrap();
+    assert_eq!(engine.recover().unwrap(), vec![id.clone()]);
+    assert_eq!(world.read("shop/main.txt").unwrap(), "v1\n");
+    assert_eq!(world.session_status(&id), SessionStatus::Paused);
+    let status = engine
+        .run(&id, &RunOptions::new(orchestrator()))
+        .await
+        .unwrap();
+    assert_eq!(status, SessionStatus::Completed);
+    assert_eq!(world.read("shop/main.txt").unwrap(), "half\n");
+}
+
+#[tokio::test]
+async fn only_the_projects_the_user_chose_may_change() {
+    let world = world();
+    with_repositories(&world);
+    let engine = world.engine(|call, _| match call.kind {
+        InvocationKind::Plan => answer(plan(vec![task(
+            "t",
+            "text-processing",
+            "easy",
+            &["**"],
+            &[],
+            json!([]),
+        )])),
+        _ => match call.data["attempt"].as_u64().unwrap() {
+            1 => edit(vec![("shop/a.txt", "a\n"), ("api/b.txt", "b\n")], "both"),
+            _ => edit(
+                vec![("shop/a.txt", "a\n"), ("shop/docs/c.md", "c\n")],
+                "kept out",
+            ),
+        },
+    });
+    let mut options = RunOptions::new(orchestrator());
+    options.setup = RunSetup {
+        about: "A shop".into(),
+        done_when: "It sells".into(),
+        keep_out: vec!["shop/docs/**".into()],
+        ..projects(&[("", false), ("shop", true), ("api", false)])
+    };
+    let id = engine.create_run(world.project.path(), "x").unwrap();
+    assert_eq!(
+        engine.run(&id, &options).await.unwrap(),
+        SessionStatus::Failed
+    );
+    assert!(
+        world.read("shop/a.txt").is_none(),
+        "the attempts were undone"
+    );
+    assert!(world.read("api/b.txt").is_none() && world.read("shop/docs/c.md").is_none());
+    let feedback = world.workers("t")[1].data["feedback"].to_string();
+    assert!(feedback.contains("api/b.txt") && !feedback.contains("shop/a.txt"));
+
+    // The planner and the workers know what the user settled.
+    let calls = world.calls();
+    let told = &calls[0].data["project"];
+    assert_eq!(told["about"], "A shop");
+    assert_eq!(told["projects"][0]["path"], ".");
+    assert_eq!(told["projects"][1]["mayChange"], true);
+    assert!(
+        calls[0].data["projectRule"]
+            .as_str()
+            .unwrap()
+            .contains("mayChange")
+    );
+    assert_eq!(calls[1].data["project"]["doneWhen"], "It sells");
+}
+
+#[tokio::test]
+async fn the_chosen_accounts_plan_and_work_and_take_over_from_each_other() {
+    let world = world();
+    let engine = world.engine(|call, _| match call.kind {
+        InvocationKind::Plan => answer(plan(vec![
+            task(
+                "one",
+                "text-processing",
+                "easy",
+                &["one.txt"],
+                &[],
+                json!([]),
+            ),
+            task(
+                "two",
+                "text-processing",
+                "easy",
+                &["two.txt"],
+                &[],
+                json!([]),
+            ),
+            task(
+                "last",
+                "text-processing",
+                "easy",
+                &["last.txt"],
+                &["one", "two"],
+                json!([]),
+            ),
+        ])),
+        _ if call.login == Login::Folder("b".into()) => Action {
+            writes: vec![("two.txt", "half\n")],
+            reply: Reply::Error(ProviderError::QuotaReached(ProviderId::ClaudeCode)),
+        },
+        _ => match call.data["task"]["id"].as_str().unwrap() {
+            "one" => edit(vec![("one.txt", "1\n")], "1"),
+            "two" => edit(vec![("two.txt", "2\n")], "2"),
+            _ => edit(vec![("last.txt", "3\n")], "3"),
+        },
+    });
+    let mut options = RunOptions::new(orchestrator());
+    options.accounts = Some(RunAccounts {
+        manager: account(options.orchestrator.provider_id, "lead"),
+        helpers: vec![
+            account(ProviderId::ClaudeCode, "a"),
+            account(ProviderId::ClaudeCode, "b"),
+        ],
+    });
+    // The agents in use must be on the CLI of the accounts.
+    for mut agent in default_agents() {
+        agent.provider_id = ProviderId::ClaudeCode;
+        world.store.lock().unwrap().save_agent(&agent).unwrap();
+    }
+    let id = engine.create_run(world.project.path(), "x").unwrap();
+    assert_eq!(
+        engine.run(&id, &options).await.unwrap(),
+        SessionStatus::Completed
+    );
+    assert_eq!(world.read("two.txt").unwrap(), "2\n");
+    let logins: Vec<Login> = world.calls().into_iter().map(|call| call.login).collect();
+    let folder = |id: &str| Login::Folder(id.into());
+    // Two tasks at once go to two accounts; the one out of quota gets nothing more.
+    assert_eq!(
+        logins,
+        vec![
+            folder("lead"),
+            folder("a"),
+            folder("b"),
+            folder("a"),
+            folder("a")
+        ]
+    );
+    let two = world.store.lock().unwrap().tasks(&id).unwrap();
+    assert!(
+        two.iter().all(|task| task.attempt == 1),
+        "a move costs no attempt"
+    );
+    assert!(
+        world
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event,
+        EngineEvent::Switched { from_account: Some(from), to_account: Some(to), .. }
+            if from == "b@example.invalid" && to == "a@example.invalid"))
+    );
+}
+
+#[tokio::test]
+async fn a_run_stops_when_no_chosen_account_can_be_used() {
+    let world = world();
+    let engine = world.engine(|call, _| match call.kind {
+        InvocationKind::Plan => answer(plan(vec![
+            task(
+                "one",
+                "text-processing",
+                "easy",
+                &["one.txt"],
+                &[],
+                json!([]),
+            ),
+            task(
+                "two",
+                "text-processing",
+                "easy",
+                &["two.txt"],
+                &["one"],
+                json!([]),
+            ),
+        ])),
+        _ => Action {
+            writes: vec![],
+            reply: Reply::Error(ProviderError::NotSignedIn(call.provider)),
+        },
+    });
+    let mut options = RunOptions::new(orchestrator());
+    options.backup_order = backup_to(ProviderId::CodexCli);
+    options.accounts = Some(RunAccounts {
+        manager: account(ProviderId::ClaudeCode, "lead"),
+        helpers: vec![account(ProviderId::Antigravity, "g")],
+    });
+    let id = engine.create_run(world.project.path(), "x").unwrap();
+    assert_eq!(
+        engine.run(&id, &options).await.unwrap(),
+        SessionStatus::Failed
+    );
+    // The backup CLI was not chosen for this run, so it is not used.
+    let calls = world.calls();
+    assert!(
+        calls[1..]
+            .iter()
+            .all(|call| call.provider == ProviderId::Antigravity)
+    );
+    let tasks = world.store.lock().unwrap().tasks(&id).unwrap();
+    assert!(
+        tasks[0].detail.contains("None of the accounts") || tasks[0].detail.contains("signed in"),
+        "{}",
+        tasks[0].detail
+    );
+}
+
+#[tokio::test]
+async fn the_whole_result_is_checked_and_what_is_missing_is_done() {
+    let world = world();
+    let engine = world.engine(|call, _| match call.kind {
+        InvocationKind::Plan if call.data["stillMissing"].is_null() => answer(plan(vec![task(
+            "t",
+            "text-processing",
+            "easy",
+            &["one.txt"],
+            &[],
+            json!([]),
+        )])),
+        InvocationKind::Plan => answer(plan(vec![
+            task("t", "text-processing", "easy", &["two.txt"], &[], json!([])),
+            task(
+                "u",
+                "text-processing",
+                "easy",
+                &["three.txt"],
+                &["t"],
+                json!([]),
+            ),
+        ])),
+        InvocationKind::Review => {
+            let changed = call.data["changedFiles"].to_string();
+            answer(if changed.contains("three.txt") {
+                pass()
+            } else {
+                missing("There is no second file.")
+            })
+        }
+        _ => match call.data["task"]["id"].as_str().unwrap() {
+            "t" => edit(vec![("one.txt", "1\n")], "1"),
+            "r2-t" => edit(vec![("two.txt", "2\n")], "2"),
+            _ => edit(vec![("three.txt", "3\n")], "3"),
+        },
+    });
+    let mut options = RunOptions::new(orchestrator());
+    options.setup.until_done = true;
+    options.setup.done_when = "There are three files".into();
+    let id = engine
+        .create_run(world.project.path(), "Write files")
+        .unwrap();
+    assert_eq!(
+        engine.run(&id, &options).await.unwrap(),
+        SessionStatus::Completed
+    );
+    assert_eq!(world.read("three.txt").unwrap(), "3\n");
+    let ids: Vec<String> = world.tasks(&id).into_iter().map(|(id, _, _)| id).collect();
+    assert_eq!(ids, vec!["t", "r2-t", "r2-u"]);
+    let calls = world.calls();
+    let checks: Vec<&Call> = calls.iter().filter(|call| checks_whole(call)).collect();
+    assert_eq!(checks.len(), 2);
+    assert!(
+        checks[0].data["task"]["acceptanceCriteria"]
+            .to_string()
+            .contains("three files")
+    );
+    let second = calls
+        .iter()
+        .filter(|call| call.kind == InvocationKind::Plan)
+        .nth(1)
+        .unwrap();
+    assert_eq!(
+        second.data["stillMissing"]["summary"],
+        "There is no second file."
+    );
+    // The run shows the whole plan.
+    let plan = world
+        .store
+        .lock()
+        .unwrap()
+        .session(&id)
+        .unwrap()
+        .unwrap()
+        .plan
+        .unwrap();
+    assert_eq!(plan["tasks"].as_array().unwrap().len(), 3);
+    engine.undo(&id).unwrap();
+    assert!(world.read("one.txt").is_none() && world.read("three.txt").is_none());
+}
+
+#[tokio::test]
+async fn a_run_that_never_gets_done_stops_and_says_what_is_missing() {
+    let world = world();
+    let engine = world.engine(|call, _| match call.kind {
+        InvocationKind::Plan => answer(plan(vec![task(
+            "t",
+            "text-processing",
+            "easy",
+            &["one.txt"],
+            &[],
+            json!([]),
+        )])),
+        InvocationKind::Review => answer(missing("Still no title.")),
+        _ => edit(vec![("one.txt", "1\n")], "1"),
+    });
+    let mut options = RunOptions::new(orchestrator());
+    options.setup.until_done = true;
+    let id = engine.create_run(world.project.path(), "x").unwrap();
+    assert_eq!(
+        engine.run(&id, &options).await.unwrap(),
+        SessionStatus::Failed
+    );
+    assert_eq!(
+        world
+            .calls()
+            .iter()
+            .filter(|call| checks_whole(call))
+            .count(),
+        3
+    );
+    assert_eq!(world.tasks(&id).len(), 3);
+    assert!(world.events.lock().unwrap().iter().any(|event| matches!(event,
+        EngineEvent::RunStatus { status: SessionStatus::Failed, detail, .. } if detail == "Something is still missing: Still no title.")));
+    // Retry looks again, and goes on from there.
+    engine.retry(&id).unwrap();
+    assert_eq!(
+        engine.run(&id, &options).await.unwrap(),
+        SessionStatus::Failed
+    );
+    let ids: Vec<String> = world.tasks(&id).into_iter().map(|(id, _, _)| id).collect();
+    assert_eq!(ids, vec!["t", "r2-t", "r3-t", "r4-t", "r5-t"]);
+}
+
+#[tokio::test]
+async fn a_check_of_the_whole_that_cannot_finish_does_not_lose_the_work() {
+    let world = world();
+    let engine = world.engine(|call, _| match call.kind {
+        InvocationKind::Plan => answer(plan(vec![task(
+            "t",
+            "text-processing",
+            "easy",
+            &["one.txt"],
+            &[],
+            json!([]),
+        )])),
+        InvocationKind::Review => Action {
+            writes: vec![],
+            reply: Reply::Error(ProviderError::QuotaReached(call.provider)),
+        },
+        _ => edit(vec![("one.txt", "1\n")], "1"),
+    });
+    let mut options = RunOptions::new(orchestrator());
+    options.setup.until_done = true;
+    let id = engine.create_run(world.project.path(), "x").unwrap();
+    assert_eq!(
+        engine.run(&id, &options).await.unwrap(),
+        SessionStatus::Completed
+    );
+    assert!(world.events.lock().unwrap().iter().any(|event| matches!(event,
+        EngineEvent::RunStatus { status: SessionStatus::Completed, detail, .. } if detail.contains("could not finish"))));
+}
+
+#[tokio::test]
+async fn a_run_paused_during_the_check_of_the_whole_checks_again_on_resume() {
+    let world = world();
+    let engine = Arc::new(world.engine(|call, index| match call.kind {
+        InvocationKind::Plan => answer(plan(vec![task(
+            "t",
+            "text-processing",
+            "easy",
+            &["one.txt"],
+            &[],
+            json!([]),
+        )])),
+        InvocationKind::Review if index == 2 => Action {
+            writes: vec![],
+            reply: Reply::Hang,
+        },
+        InvocationKind::Review => answer(pass()),
+        _ => edit(vec![("one.txt", "1\n")], "1"),
+    }));
+    let mut options = RunOptions::new(orchestrator());
+    options.setup.until_done = true;
+    let id = engine.create_run(world.project.path(), "x").unwrap();
+    let running = {
+        let (engine, id, options) = (engine.clone(), id.clone(), options.clone());
+        tokio::spawn(async move { engine.run(&id, &options).await })
+    };
+    until(|| world.calls().iter().any(checks_whole)).await;
+    assert_eq!(world.session_status(&id), SessionStatus::Verifying);
+    engine.pause(&id, true);
+    assert_eq!(running.await.unwrap().unwrap(), SessionStatus::Paused);
+    assert_eq!(
+        engine.run(&id, &options).await.unwrap(),
+        SessionStatus::Completed
+    );
+    assert_eq!(world.execute_calls("t"), 1);
+}
+
+#[tokio::test]
+async fn agents_hand_on_what_they_found_and_know_where_the_run_stands() {
+    let world = world();
+    let note = |text: &str, file: &str| json!({ "text": text, "files": [file] });
+    let engine = world.engine(move |call, _| match call.kind {
+        InvocationKind::Plan => {
+            let mut plan = plan(vec![
+                easy("one", &[]),
+                easy("two", &["one"]),
+                easy("three", &["two"]),
+            ]);
+            plan["notes"] = json!([
+                note("The page is site/index.html.", "site/index.html"),
+                note("About a file that is not there.", "gone.html"),
+            ]);
+            answer(plan)
+        }
+        _ => {
+            let id = call.data["task"]["id"].as_str().unwrap();
+            let (file, text): (&'static str, &'static str) = match id {
+                "one" => ("site/one.txt", "1\n"),
+                "two" => ("site/index.html", "<h1>new</h1>\n"),
+                _ => ("site/three.txt", "3\n"),
+            };
+            Action {
+                writes: vec![(file, text)],
+                reply: Reply::Answer(json!({
+                    "summary": format!("did {id}"),
+                    "notes": [note(&format!("{id} wrote {file}."), file)],
+                })),
+            }
+        }
+    });
+    let options = RunOptions::new(orchestrator());
+    let id = engine.create_run(world.project.path(), "x").unwrap();
+    assert_eq!(
+        engine.run(&id, &options).await.unwrap(),
+        SessionStatus::Completed
+    );
+
+    let shared = |task: &str| world.workers(task)[0].data["shared"].clone();
+    let texts = |data: &Value| -> Vec<String> {
+        let notes = data["notes"].as_array().unwrap();
+        notes
+            .iter()
+            .map(|note| note["text"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(texts(&shared("one")), ["The page is site/index.html."]);
+    // The note of the task it depends on comes first.
+    assert_eq!(
+        texts(&shared("two")),
+        ["one wrote site/one.txt.", "The page is site/index.html."]
+    );
+    // The second task changed the page, so the older note about it is gone.
+    assert_eq!(
+        texts(&shared("three")),
+        ["two wrote site/index.html.", "one wrote site/one.txt."]
+    );
+    let go = shared("two")["go"].clone();
+    assert_eq!(go["at"], "1 of 3 tasks done");
+    assert_eq!(go["done"][0]["summary"], "did one");
+    assert_eq!(go["next"], json!(["three"]));
+
+    // The next run starts from what this one found, until it is undone.
+    let next = engine.create_run(world.project.path(), "y").unwrap();
+    engine.run(&next, &options).await.unwrap();
+    let plans: Vec<Call> = world
+        .calls()
+        .into_iter()
+        .filter(|call| call.kind == InvocationKind::Plan)
+        .collect();
+    assert!(texts(&plans[0].data["shared"]).is_empty());
+    assert_eq!(texts(&plans[1].data["shared"]).len(), 3);
+    engine.undo(&next).unwrap();
+    let left = world.store.lock().unwrap();
+    let left = left
+        .shared_notes(&world.project.path().display().to_string())
+        .unwrap();
+    assert!(left.iter().all(|note| note.session_id != next));
 }

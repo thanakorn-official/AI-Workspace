@@ -15,14 +15,23 @@
 //! let agents run commands work one task at a time, in the project folder, because a worktree lacks
 //! ignored files such as installed packages.
 //!
+//! A run can have a setup the user made for the project: which projects in the folder may change,
+//! which accounts plan and work, and whether the Orchestrator checks the finished work as a whole
+//! and plans what is still missing.
+//!
 //! A workflow run skips the Orchestrator: the user's drawn steps are the plan. Each Agent step runs
 //! as its own agent; a Review step followed by a Decision picks a route, and the steps on the other
 //! route are skipped.
 
+mod accounts;
 mod caller;
+mod shared;
 mod verify;
 
-pub use caller::{AccountHomes, AgentCaller, CallRequest, CliCaller};
+pub use accounts::{RunAccount, RunAccounts};
+use accounts::{Seat, Tried};
+pub use caller::{AccountHomes, AgentCaller, CallRequest, CliCaller, Login};
+pub use shared::{digest as shared_digest, sort_out as sort_shared_notes};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -38,13 +47,15 @@ use noah_core::agents::{AUTO_MODEL, AgentDefinition, AgentGroup, GroupPolicy, Ou
 use noah_core::project_key;
 use noah_core::results::{AgentResult, InvocationKind, PlanResult, Priority, Verdict};
 use noah_core::routing::{call_kind, can_run_commands, pick_reviewer, pick_worker, team_for};
+use noah_core::setup::RunSetup;
+use noah_core::shared::NoteDraft;
 use noah_core::status::{SessionStatus, TaskStatus};
 use noah_core::workflow::{self, Outcome, Step, WorkflowDefinition};
 use noah_gitops::{Change, Git, GitError, Repo};
 use noah_providers::fallback::{self, PriorityEntry};
 use noah_providers::runner::Cancel;
 use noah_providers::{ProviderError, ProviderEvent};
-use noah_store::{NewSession, SessionRow, Store, StoreError, TaskRow};
+use noah_store::{NewSession, SessionRow, SharedNote, Store, StoreError, TaskRow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ts_rs::TS;
@@ -104,6 +115,19 @@ pub enum EngineEvent {
         from: ProviderId,
         to: ProviderId,
         reason: String,
+        /// The names of the accounts, in a run whose accounts the user chose.
+        #[serde(default)]
+        from_account: Option<String>,
+        #[serde(default)]
+        to_account: Option<String>,
+    },
+    /// The account an agent's call goes to, in a run whose accounts the user chose.
+    Account {
+        session_id: String,
+        task_id: Option<String>,
+        agent_id: String,
+        provider: ProviderId,
+        account: String,
     },
 }
 
@@ -115,7 +139,8 @@ impl EngineEvent {
             | Self::Agent { session_id, .. }
             | Self::FilesRestored { session_id, .. }
             | Self::Plan { session_id, .. }
-            | Self::Switched { session_id, .. } => session_id,
+            | Self::Switched { session_id, .. }
+            | Self::Account { session_id, .. } => session_id,
         }
     }
 
@@ -127,6 +152,7 @@ impl EngineEvent {
             Self::FilesRestored { .. } => "files.restored",
             Self::Plan { .. } => "run.plan",
             Self::Switched { .. } => "agent.switched",
+            Self::Account { .. } => "agent.account",
         }
     }
 }
@@ -146,7 +172,14 @@ pub struct RunOptions {
     /// The teams the user chose for this run. Only their agents take work. Empty: no limit (runs
     /// that choose no team, such as chat or tests).
     pub teams: Vec<String>,
+    /// What the user settled for the project: the goal, and which projects in the folder may change.
+    pub setup: RunSetup,
+    /// The accounts the user chose for the run. `None`: the active account of each CLI.
+    pub accounts: Option<RunAccounts>,
 }
+
+/// How often one start of a run plans again what the check of the whole found missing.
+const MORE_ROUNDS: u32 = 2;
 
 impl RunOptions {
     pub fn new(orchestrator: AgentDefinition) -> Self {
@@ -160,7 +193,44 @@ impl RunOptions {
             backup_order: Vec::new(),
             project_memory: String::new(),
             teams: Vec::new(),
+            setup: RunSetup::default(),
+            accounts: None,
         }
+    }
+
+    /// What agents are told about the project; `null` when the user settled nothing.
+    fn project_data(&self) -> Value {
+        let setup = &self.setup;
+        let projects: Vec<Value> = setup
+            .projects
+            .iter()
+            .map(|project| {
+                json!({
+                    "path": if project.path.is_empty() { "." } else { project.path.as_str() },
+                    "name": project.name,
+                    "ownRepository": project.own_git,
+                    "mayChange": project.may_change,
+                })
+            })
+            .collect();
+        if projects.is_empty()
+            && setup.keep_out.is_empty()
+            && setup.about.trim().is_empty()
+            && setup.done_when.trim().is_empty()
+        {
+            return Value::Null;
+        }
+        json!({
+            "about": setup.about.trim(),
+            "doneWhen": setup.done_when.trim(),
+            "projects": projects,
+            "neverChange": setup.keep_out,
+        })
+    }
+
+    /// Whether the run may change a file, by its path in the project folder.
+    fn may_change(&self, path: &str) -> bool {
+        self.setup.may_change(path) && !noah_gitops::scope::allowed(&self.setup.keep_out, path)
     }
 
     /// The agents and teams a run may use: only the chosen teams and their members.
@@ -223,6 +293,7 @@ struct Control {
     now: AtomicBool,
     calls: Mutex<HashMap<u64, Cancel>>,
     next_call: AtomicU64,
+    accounts: accounts::Usage,
 }
 
 impl Control {
@@ -610,7 +681,12 @@ impl<C: AgentCaller> Engine<C> {
         }
         let project = PathBuf::from(&session.project_path);
         let git = self.git.clone();
-        let repo = Folder::new(blocking(move || git.open(&project, true)).await??);
+        let kept = session.checkpoint_ref.clone();
+        let repo = blocking(move || match kept {
+            Some(reference) => git.open_holding(&project, &reference),
+            None => git.open(&project, true),
+        });
+        let repo = Folder::new(repo.await??);
         if session.checkpoint_ref.is_none() {
             let run = id.to_string();
             let reference = repo
@@ -623,7 +699,7 @@ impl<C: AgentCaller> Engine<C> {
         }
 
         if session.plan.is_none() {
-            match self.plan(&session, options, &repo, &control).await? {
+            match self.plan(&session, options, &control, None).await? {
                 Some(()) => {}
                 None => return Ok(SessionStatus::Paused),
             }
@@ -635,12 +711,29 @@ impl<C: AgentCaller> Engine<C> {
         // Task id, group, and whether it works in a worktree.
         let mut active: Vec<(String, AgentGroup, bool)> = Vec::new();
         let mut failure: Option<EngineError> = None;
+        let mut rounds = 0;
         loop {
             let stopping = failure.is_some() || control.pause.load(Ordering::SeqCst);
             // A task working in the project folder has it to itself.
             let folder_busy = active.iter().any(|(_, _, isolated)| !isolated);
             if !stopping && !folder_busy {
                 match self.next(id, options, &active) {
+                    Ok(Next::Finished(SessionStatus::Completed, detail))
+                        if options.setup.until_done && session.workflow.is_none() =>
+                    {
+                        let whole = self
+                            .check_whole(&session, options, &repo, &control, detail, &mut rounds)
+                            .await;
+                        match whole {
+                            Ok(Some(status)) => return Ok(status),
+                            Ok(None) => continue,
+                            Err(error) => {
+                                // Unless planning the rest already ended the run, it can be resumed.
+                                let _ = self.set_run(id, SessionStatus::Paused, &error.to_string());
+                                return Err(error);
+                            }
+                        }
+                    }
                     Ok(Next::Finished(status, detail)) => {
                         self.set_run(id, status, detail)?;
                         return Ok(status);
@@ -767,16 +860,159 @@ impl<C: AgentCaller> Engine<C> {
         (row.task_id, end)
     }
 
-    /// Asks the Orchestrator for a plan. `None` when the run was paused meanwhile.
-    async fn plan(
+    /// The Orchestrator looks at everything the run did and says whether the request is met. When
+    /// something is missing, it plans the rest, and `None` lets the run go on with the new tasks.
+    /// Otherwise the run is over (or paused) and this is how.
+    async fn check_whole(
         &self,
         session: &SessionRow,
         options: &RunOptions,
         repo: &Folder,
         control: &Control,
+        done: &str,
+        rounds: &mut u32,
+    ) -> Result<Option<SessionStatus>> {
+        let id = session.id.as_str();
+        self.set_run(id, SessionStatus::Verifying, "Checking the whole result")?;
+        let end = |status: SessionStatus, detail: &str| {
+            self.set_run(id, status, detail)?;
+            Ok(Some(status))
+        };
+        let checkpoint = self
+            .db(|store| store.session(id))?
+            .and_then(|stored| stored.checkpoint_ref)
+            .ok_or_else(|| EngineError::Invalid("the run has no checkpoint".into()))?;
+        let (changed, diff) = repo
+            .git(move |repo| changes_since_start(repo, &checkpoint))
+            .await?;
+        let tasks = self.db(|store| store.tasks(id))?;
+        let finished: Vec<Value> = tasks
+            .iter()
+            .map(|task| {
+                let summary = task.output.as_ref().map(|output| &output["summary"]);
+                json!({ "title": task.task.title, "status": task.status, "summary": summary })
+            })
+            .collect();
+        let mut criteria = vec!["Everything the request asks for is done and works together"];
+        let done_when = options.setup.done_when.trim();
+        if !done_when.is_empty() {
+            criteria.push(done_when);
+        }
+        let data = json!({
+            "task": {
+                "title": "The whole request",
+                "description": session.requirement,
+                "acceptanceCriteria": criteria,
+            },
+            "project": options.project_data(),
+            "finishedTasks": finished,
+            "changedFiles": changed,
+            "diff": diff,
+            "reviewRule": format!("{WHOLE_RULE} {}", review_rule(options.allow_shell)),
+        });
+        let project = PathBuf::from(&session.project_path);
+        let result = self
+            .call(
+                &options.orchestrator,
+                InvocationKind::Review,
+                data,
+                &project,
+                false,
+                control,
+                id,
+                None,
+                options,
+                None,
+            )
+            .await;
+        let review = match result {
+            Err(_) if control.pause.load(Ordering::SeqCst) => {
+                return end(SessionStatus::Paused, "Paused");
+            }
+            Ok(AgentResult::Review(review)) => review,
+            // The work itself is done and was checked task by task: it is not lost over this.
+            Ok(_) => {
+                return end(
+                    SessionStatus::Completed,
+                    "All tasks completed; the check of the whole answered in the wrong format",
+                );
+            }
+            Err(error) => {
+                let detail = format!(
+                    "All tasks completed; the check of the whole could not finish: {error}"
+                );
+                return end(SessionStatus::Completed, &detail);
+            }
+        };
+        if review.verdict == Verdict::Pass {
+            return end(SessionStatus::Completed, done);
+        }
+        if *rounds >= MORE_ROUNDS {
+            let detail = format!("Something is still missing: {}", review.summary);
+            return end(SessionStatus::Failed, &detail);
+        }
+        *rounds += 1;
+        let missing = json!({
+            "summary": review.summary,
+            "findings": review.findings,
+            "finishedTasks": finished,
+        });
+        match self.plan(session, options, control, Some(missing)).await? {
+            Some(()) => Ok(None),
+            None => Ok(Some(SessionStatus::Paused)),
+        }
+    }
+
+    /// The shared notes of the project that still hold. The others are forgotten.
+    async fn notes(&self, session: &SessionRow) -> Result<Vec<SharedNote>> {
+        let project = session.project_path.as_str();
+        let all = self.db(|store| store.shared_notes(project))?;
+        let folder = PathBuf::from(project);
+        let (good, old) = blocking(move || shared::sort_out(&folder, all)).await?;
+        if !old.is_empty() {
+            self.db(|store| store.delete_shared_notes(project, &old))?;
+        }
+        Ok(good)
+    }
+
+    /// Keeps what an agent learned for the ones after it.
+    async fn share(
+        &self,
+        session: &SessionRow,
+        task: Option<&str>,
+        source: &str,
+        drafts: &[NoteDraft],
+    ) -> Result<()> {
+        let drafts = noah_core::shared::tidy(drafts);
+        if drafts.is_empty() {
+            return Ok(());
+        }
+        let folder = PathBuf::from(&session.project_path);
+        let notes = blocking(move || shared::with_files(&folder, drafts)).await?;
+        self.db(|store| {
+            store.add_shared_notes(&session.project_path, &session.id, task, source, &notes)
+        })
+    }
+
+    /// Asks the Orchestrator for a plan. `missing` is what the check of the whole found: the plan is
+    /// then only for that, and is added to the one the run has. `None` when the run was paused
+    /// meanwhile.
+    async fn plan(
+        &self,
+        session: &SessionRow,
+        options: &RunOptions,
+        control: &Control,
+        missing: Option<Value>,
     ) -> Result<Option<()>> {
         let id = session.id.as_str();
-        self.set_run(id, SessionStatus::Planning, "Planning")?;
+        let detail = match &missing {
+            Some(missing) => format!(
+                "Planning what is still missing: {}",
+                missing["summary"].as_str().unwrap_or_default()
+            ),
+            None => "Planning".to_string(),
+        };
+        self.set_run(id, SessionStatus::Planning, &detail)?;
         let (agents, teams) = options.scope(
             self.db(|store| store.agents())?,
             self.db(|store| store.teams())?,
@@ -804,7 +1040,7 @@ impl<C: AgentCaller> Engine<C> {
                 json!({ "id": team.id, "name": team.name, "description": team.description, "agents": members })
             })
             .collect();
-        let data = json!({
+        let mut data = json!({
             "request": session.requirement,
             "teams": team_list,
             "teamRule": "Set each task's team to the id of the team that should do it, or null to let NOAH choose. The team then picks its own agent.",
@@ -817,17 +1053,29 @@ impl<C: AgentCaller> Engine<C> {
                 "hard": options.policy(AgentGroup::Hard).concurrency,
             },
         });
+        data["shared"] = json!({ "notes": shared::choose(&self.notes(session).await?, id, None) });
+        let project = options.project_data();
+        if !project.is_null() {
+            data["project"] = project;
+            data["projectRule"] = json!(PROJECT_RULE);
+        }
+        let follows = missing.is_some();
+        if let Some(missing) = missing {
+            data["stillMissing"] = missing;
+            data["stillMissingRule"] = json!(MISSING_RULE);
+        }
         let outcome = self
             .call(
                 &options.orchestrator,
                 InvocationKind::Plan,
                 data,
-                repo.repo.root(),
+                &PathBuf::from(&session.project_path),
                 false,
                 control,
                 id,
                 None,
                 options,
+                None,
             )
             .await;
         let plan = match outcome {
@@ -859,6 +1107,22 @@ impl<C: AgentCaller> Engine<C> {
         // Each task gets the agent its team picks. The team kept on the task is one that holds that
         // agent, so a wrong team id from the Orchestrator never shows up in the tree.
         let mut plan = plan;
+        if follows {
+            // Ids that no task of the run has yet.
+            let taken = self.db(|store| store.tasks(id))?;
+            let round = (2..)
+                .find(|round| {
+                    let start = format!("r{round}-");
+                    !taken.iter().any(|task| task.task_id.starts_with(&start))
+                })
+                .unwrap_or(2);
+            for task in &mut plan.tasks {
+                task.id = format!("r{round}-{}", task.id);
+                for needed in &mut task.dependencies {
+                    *needed = format!("r{round}-{needed}");
+                }
+            }
+        }
         let mut assigned: Vec<(String, String)> = Vec::new();
         for task in &mut plan.tasks {
             if let Some(agent) = pick_worker(&agents, &teams, task) {
@@ -869,6 +1133,7 @@ impl<C: AgentCaller> Engine<C> {
             }
         }
         self.db(|store| store.save_plan(id, &plan, &assigned))?;
+        self.share(session, None, "Plan", &plan.notes).await?;
         self.emit(EngineEvent::Plan {
             session_id: id.into(),
             plan,
@@ -936,6 +1201,7 @@ impl<C: AgentCaller> Engine<C> {
         session_id: &str,
         task_id: Option<&str>,
         options: &RunOptions,
+        seat: Option<&Seat>,
     ) -> std::result::Result<AgentResult, ProviderError> {
         let mut data = data;
         if agent.use_project_memory
@@ -947,12 +1213,22 @@ impl<C: AgentCaller> Engine<C> {
                 Value::String(options.project_memory.clone()),
             );
         }
+        if let Some(accounts) = &options.accounts
+            && seat.is_none()
+        {
+            return self
+                .call_an_account(
+                    accounts, agent, kind, data, workdir, control, session_id, task_id, options,
+                )
+                .await;
+        }
         let mut current = agent.clone();
         let mut tried = vec![agent.provider_id];
         loop {
             let result = self
                 .call_once(
                     &current,
+                    seat,
                     kind,
                     data.clone(),
                     workdir,
@@ -965,6 +1241,7 @@ impl<C: AgentCaller> Engine<C> {
             if let Err(error) = &result
                 && !kind.edits_files()
                 && error.cli_unusable()
+                && seat.is_none()
                 && let Some(next) = options.backup_after(current.provider_id, &tried)
             {
                 self.emit(EngineEvent::Switched {
@@ -973,6 +1250,8 @@ impl<C: AgentCaller> Engine<C> {
                     from: current.provider_id,
                     to: next.provider_id,
                     reason: error.to_string(),
+                    from_account: None,
+                    to_account: None,
                 });
                 tried.push(next.provider_id);
                 current = on_backup(&current, &next);
@@ -982,10 +1261,86 @@ impl<C: AgentCaller> Engine<C> {
         }
     }
 
+    /// A call that edits nothing, made with the accounts the user chose for the run. It moves to the
+    /// next account when one cannot be used.
+    #[allow(clippy::too_many_arguments)]
+    async fn call_an_account(
+        &self,
+        accounts: &RunAccounts,
+        agent: &AgentDefinition,
+        kind: InvocationKind,
+        data: Value,
+        workdir: &Path,
+        control: &Control,
+        session_id: &str,
+        task_id: Option<&str>,
+        options: &RunOptions,
+    ) -> std::result::Result<AgentResult, ProviderError> {
+        let manages = agent.id == options.orchestrator.id;
+        let mut tried = Tried::default();
+        let mut last: Option<(ProviderError, RunAccount)> = None;
+        loop {
+            let next =
+                control
+                    .accounts
+                    .pick(accounts, agent, manages, &options.backup_order, &tried);
+            let Some((worker, seat)) = next else {
+                return Err(match last {
+                    Some((error, _)) => error,
+                    None => ProviderError::Setup(NO_ACCOUNT.into()),
+                });
+            };
+            if let Some((error, before)) = &last {
+                self.moved(session_id, task_id, before, &seat.account, error);
+            }
+            let result = self
+                .call_once(
+                    &worker,
+                    Some(&seat),
+                    kind,
+                    data.clone(),
+                    workdir,
+                    false,
+                    control,
+                    session_id,
+                    task_id,
+                )
+                .await;
+            match result {
+                Err(error) if error.cli_unusable() => {
+                    control.accounts.failed(&seat.account, &error, &mut tried);
+                    last = Some((error, seat.account.clone()));
+                }
+                other => return other,
+            }
+        }
+    }
+
+    /// Notes that work went from one account to another.
+    fn moved(
+        &self,
+        session_id: &str,
+        task_id: Option<&str>,
+        from: &RunAccount,
+        to: &RunAccount,
+        error: &ProviderError,
+    ) {
+        self.emit(EngineEvent::Switched {
+            session_id: session_id.into(),
+            task_id: task_id.map(String::from),
+            from: from.provider_id,
+            to: to.provider_id,
+            reason: error.to_string(),
+            from_account: Some(from.name.clone()),
+            to_account: Some(to.name.clone()),
+        });
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn call_once(
         &self,
         agent: &AgentDefinition,
+        seat: Option<&Seat>,
         kind: InvocationKind,
         data: Value,
         workdir: &Path,
@@ -1002,8 +1357,18 @@ impl<C: AgentCaller> Engine<C> {
         if control.now.load(Ordering::SeqCst) {
             cancel.cancel();
         }
+        if let Some(seat) = seat {
+            self.emit(EngineEvent::Account {
+                session_id: session_id.into(),
+                task_id: task_id.map(String::from),
+                agent_id: agent.id.clone(),
+                provider: seat.account.provider_id,
+                account: seat.account.name.clone(),
+            });
+        }
         let request = CallRequest {
             agent: agent.clone(),
+            login: seat.map_or(Login::Active, |seat| seat.account.login.clone()),
             kind,
             data,
             workdir: workdir.to_path_buf(),
@@ -1094,6 +1459,8 @@ impl<C: AgentCaller> Engine<C> {
         // CLIs that could not be used for this task, and the backup CLI it moved to.
         let mut tried: Vec<ProviderId> = Vec::new();
         let mut backup: Option<PriorityEntry> = None;
+        // The same for a run whose accounts the user chose.
+        let mut tried_accounts = Tried::default();
 
         loop {
             let chosen = match &step {
@@ -1120,9 +1487,29 @@ impl<C: AgentCaller> Engine<C> {
             if tried.is_empty() {
                 tried.push(chosen.provider_id);
             }
-            let agent = match &backup {
-                Some(entry) => on_backup(&chosen, entry),
-                None => chosen,
+            // A drawn step names its own CLI, so it only works through an account of that CLI.
+            let accounts = options.accounts.as_ref().filter(|accounts| {
+                let own = |account: &RunAccount| account.provider_id == chosen.provider_id;
+                step.is_none() || own(&accounts.manager) || accounts.helpers.iter().any(own)
+            });
+            let mut seat: Option<Seat> = None;
+            let agent = match (&accounts, &backup) {
+                (Some(accounts), _) => {
+                    let Some((agent, taken)) = control.accounts.pick(
+                        accounts,
+                        &chosen,
+                        false,
+                        &options.backup_order,
+                        &tried_accounts,
+                    ) else {
+                        self.set_task(row, TaskStatus::Failed, Some(&chosen.id), NO_ACCOUNT)?;
+                        return Ok(TaskEnd::Failed);
+                    };
+                    seat = Some(taken);
+                    agent
+                }
+                (None, Some(entry)) => on_backup(&chosen, entry),
+                (None, None) => chosen.clone(),
             };
             if attempts_used >= policy.max_attempts {
                 self.set_task(
@@ -1194,6 +1581,18 @@ impl<C: AgentCaller> Engine<C> {
                     json!({ "task": task, "attempt": attempts_used, "feedback": feedback, "projectFolder": "." })
                 }
             };
+            let mut data = data;
+            if !reviewing {
+                let tasks = self.db(|store| store.tasks(id))?;
+                data["shared"] = json!({
+                    "notes": shared::choose(&self.notes(session).await?, id, Some(task)),
+                    "go": shared::go(&tasks, task_id),
+                });
+            }
+            let project = options.project_data();
+            if !project.is_null() {
+                data["project"] = project;
+            }
             let result = self
                 .call(
                     &agent,
@@ -1205,6 +1604,7 @@ impl<C: AgentCaller> Engine<C> {
                     id,
                     Some(task_id),
                     options,
+                    seat.as_ref(),
                 )
                 .await;
 
@@ -1215,11 +1615,37 @@ impl<C: AgentCaller> Engine<C> {
                     .give_back(row, &agent.id, number, &base, repo, lane.is_some())
                     .await;
             }
+            // Where the work goes when its CLI, or the account, cannot be used.
+            let mut next = None;
             if let Err(error) = &result
-                && kind.edits_files()
                 && error.cli_unusable()
-                && let Some(next) = options.backup_after(agent.provider_id, &tried)
             {
+                if let (Some(accounts), Some(seat)) = (accounts, &seat) {
+                    control
+                        .accounts
+                        .failed(&seat.account, error, &mut tried_accounts);
+                    next = control
+                        .accounts
+                        .pick(
+                            accounts,
+                            &chosen,
+                            false,
+                            &options.backup_order,
+                            &tried_accounts,
+                        )
+                        .map(|(agent, seat)| (agent.provider_id, Some(seat.account.clone())));
+                } else if kind.edits_files() {
+                    next = options
+                        .backup_after(agent.provider_id, &tried)
+                        .map(|entry| {
+                            let to = entry.provider_id;
+                            tried.push(to);
+                            backup = Some(entry);
+                            (to, None)
+                        });
+                }
+            }
+            if let (Err(error), Some((to, account))) = (&result, next) {
                 // This CLI cannot do the work: undo what it may have done, give the attempt back,
                 // and let the next CLI in the backup order try.
                 if lane.is_none() {
@@ -1246,20 +1672,22 @@ impl<C: AgentCaller> Engine<C> {
                     row,
                     TaskStatus::Ready,
                     Some(&agent.id),
-                    &format!(
-                        "Moving to {}",
-                        noah_providers::adapter::name(next.provider_id)
-                    ),
+                    &format!("Moving to {}", noah_providers::adapter::name(to)),
                 )?;
-                self.emit(EngineEvent::Switched {
-                    session_id: id.into(),
-                    task_id: Some(task_id.into()),
-                    from: agent.provider_id,
-                    to: next.provider_id,
-                    reason: error.to_string(),
-                });
-                tried.push(next.provider_id);
-                backup = Some(next);
+                match (&seat, account) {
+                    (Some(seat), Some(account)) => {
+                        self.moved(id, Some(task_id), &seat.account, &account, error);
+                    }
+                    _ => self.emit(EngineEvent::Switched {
+                        session_id: id.into(),
+                        task_id: Some(task_id.into()),
+                        from: agent.provider_id,
+                        to,
+                        reason: error.to_string(),
+                        from_account: None,
+                        to_account: None,
+                    }),
+                }
                 continue;
             }
 
@@ -1365,6 +1793,8 @@ impl<C: AgentCaller> Engine<C> {
                             )?;
                             store.finish_attempt(id, task_id, number, "completed", "")
                         })?;
+                        self.share(session, Some(task_id), &task.title, &worker.notes)
+                            .await?;
                         self.set_task(row, TaskStatus::Completed, Some(&agent.id), "")?;
                         return Ok(TaskEnd::Completed);
                     }
@@ -1501,6 +1931,7 @@ impl<C: AgentCaller> Engine<C> {
             kind.edits_files()
                 && noah_gitops::scope::allowed(&task.allowed_paths, path)
                 && noah_gitops::scope::allowed(&agent.path_permissions, path)
+                && options.may_change(path)
         };
         let outside: Vec<Change> = changes
             .iter()
@@ -1550,7 +1981,11 @@ impl<C: AgentCaller> Engine<C> {
             .git(move |repo| repo.diff(&from, &to, &paths, 200_000))
             .await?;
         let worker_ran = commands && kind.edits_files() && can_run_commands(agent);
-        let evidence = json!({ "task": task, "workerSummary": summary, "changedFiles": changed, "diff": diff, "reviewRule": review_rule(worker_ran) });
+        let mut evidence = json!({ "task": task, "workerSummary": summary, "changedFiles": changed, "diff": diff, "reviewRule": review_rule(worker_ran) });
+        let project = options.project_data();
+        if !project.is_null() {
+            evidence["project"] = project;
+        }
         let agents = self.db(|store| store.agents())?;
         let teams = self.db(|store| store.teams())?;
         let mut reviewers: Vec<(AgentDefinition, &str)> = Vec::new();
@@ -1583,6 +2018,7 @@ impl<C: AgentCaller> Engine<C> {
                     id,
                     Some(&row.task_id),
                     options,
+                    None,
                 )
                 .await;
             match result {
@@ -1659,14 +2095,7 @@ impl<C: AgentCaller> Engine<C> {
                 .and_then(|stored| stored.checkpoint_ref)
                 .ok_or_else(|| EngineError::Invalid("the run has no checkpoint".into()))?;
             let (changed, diff) = repo
-                .git(move |repo| {
-                    let start = repo.resolve(&checkpoint)?;
-                    let (now, changes) = repo.changes_since(&start, "NOAH: work to review")?;
-                    let changed: Vec<String> =
-                        changes.into_iter().map(|change| change.path).collect();
-                    let diff = repo.diff(&start, &now, &changed, 200_000)?;
-                    Ok((changed, diff))
-                })
+                .git(move |repo| changes_since_start(repo, &checkpoint))
                 .await?;
             data["changedFiles"] = json!(changed);
             data["diff"] = json!(diff);
@@ -1747,11 +2176,14 @@ impl<C: AgentCaller> Engine<C> {
         let reference = session.checkpoint_ref.ok_or_else(|| {
             EngineError::Invalid("this run has no checkpoint to go back to".into())
         })?;
-        let repo = self.git.open(Path::new(&session.project_path), false)?;
+        let repo = self
+            .git
+            .open_holding(Path::new(&session.project_path), &reference)?;
         let checkpoint = repo.resolve(&reference)?;
         let before_undo = repo.snapshot(&format!("NOAH: project before undoing {id}"))?;
         repo.keep(&format!("undone/{id}"), &before_undo)?;
         let changes = repo.undo_to(&checkpoint)?;
+        self.db(|store| store.forget_run_notes(id))?;
         self.emit(EngineEvent::FilesRestored {
             session_id: id.into(),
             task_id: None,
@@ -1771,7 +2203,12 @@ impl<C: AgentCaller> Engine<C> {
                 continue;
             };
             let open = self.db(|store| store.open_attempts(id))?;
-            if let Ok(repo) = self.git.open(Path::new(&session.project_path), false) {
+            let project = Path::new(&session.project_path);
+            let repo = match &session.checkpoint_ref {
+                Some(reference) => self.git.open_holding(project, reference),
+                None => self.git.open(project, false),
+            };
+            if let Ok(repo) = repo {
                 if !open.is_empty() {
                     let found =
                         repo.snapshot(&format!("NOAH: project found after {id} was interrupted"))?;
@@ -1814,6 +2251,27 @@ impl<C: AgentCaller> Engine<C> {
         Ok(ids)
     }
 }
+
+/// The files a run changed so far, and how.
+fn changes_since_start(
+    repo: &Repo,
+    checkpoint: &str,
+) -> noah_gitops::Result<(Vec<String>, String)> {
+    let start = repo.resolve(checkpoint)?;
+    let (now, changes) = repo.changes_since(&start, "NOAH: work to review")?;
+    let changed: Vec<String> = changes.into_iter().map(|change| change.path).collect();
+    let diff = repo.diff(&start, &now, &changed, 200_000)?;
+    Ok((changed, diff))
+}
+
+const NO_ACCOUNT: &str = "None of the accounts chosen for this project can be used now. Choose another in Project setup, then retry.";
+
+/// What the Orchestrator is told about the user's setup of the project.
+const PROJECT_RULE: &str = "The user set up the project: about says what it is and doneWhen when the work counts as finished. The folder can hold several projects; allowed paths start at the folder, so a task in one of them names its path first, such as shop/src/**. Only projects with mayChange true may be changed, and nothing in neverChange: NOAH undoes every other change. Give work in different projects to separate tasks. Decide what is unclear yourself, in the way that fits the project best; the user is not asked again.";
+
+const MISSING_RULE: &str = "The request was worked on already and the tasks in finishedTasks are done. Plan only what stillMissing says is not right yet. Do not repeat finished work.";
+
+const WHOLE_RULE: &str = "This is the check of everything together, after each task was checked on its own. Read the changed files where the diff is cut short. Answer FAIL only for something the request or the criteria ask for that is missing or wrong, never for extra wishes, and name the file and what to do in the findings.";
 
 /// Why a task that needs commands cannot start. Shown to the user, so it says what to turn on.
 fn commands_missing(allowed: bool) -> &'static str {

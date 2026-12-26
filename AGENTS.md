@@ -29,7 +29,11 @@ AI Workspace is a Tauri 2 + Rust + React desktop app, an Extension of NOAH. The 
   chat calls never run commands. AI Workspace itself never runs agent-supplied commands; they run only
   inside the official CLI the user signed in to.
 - Keep secrets out of the window, events, logs and source control. AI Workspace stores no passwords,
-  API keys or sign-in tokens; each CLI keeps its own login.
+  API keys or sign-in tokens; each CLI keeps its own login. The one exception is the key of the user's PCs:
+  sealed on disk, and given to the window only when the user presses Show key or Copy key.
+- Other PCs can only ask. Never add a question that makes this PC write a file, start an agent or run a
+  command; what comes from another PC is taken over by a command of this PC's own window.
+- Nothing is ever pushed. Only the user's Commit button and a pull from another PC may move a branch.
 - Providers are connected in NOAH, and questions that belong to no project are for its Chat program.
   Do not bring API keys or a chat without a project back here.
 - The window gets only AI Workspace's own commands (see `src-tauri/capabilities`): no file system, shell
@@ -39,13 +43,14 @@ AI Workspace is a Tauri 2 + Rust + React desktop app, an Extension of NOAH. The 
 ## Crate rules
 
 - One-way dependencies: `noah-core` ← `noah-store`, `noah-gitops`, `noah-providers` ←
-  `noah-engine` ← the app crate. `noah-core` depends on no other AI Workspace crate.
+  `noah-engine` ← the app crate. `noah-peers` builds on `noah-gitops` and only the app crate uses it.
+  `noah-core` depends on no other AI Workspace crate.
 - Do not add crates or npm packages until an implementation needs them. Do not introduce hosted
   services, an AI Workspace login, telemetry or an account database.
 - Database changes are new entries at the end of `MIGRATIONS` in `noah-store`. Never edit a
   shipped entry. AI Workspace backs the database up on its own before it migrates.
 - Commit `Cargo.lock` and `pnpm-lock.yaml`.
-- `NOAH_DATA_DIR` and `NOAH_CLI_HOME` are test hooks; do not add behaviour to them beyond what
+- `NOAH_DATA_DIR`, `NOAH_CLI_HOME` and `NOAH_PCS_AT` are test hooks; do not add behaviour to them beyond what
   [docs/TESTING.md](docs/TESTING.md) describes.
 
 ## Quality

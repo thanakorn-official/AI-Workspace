@@ -4,7 +4,7 @@
  */
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { api, CHAT_EVENT, ENGINE_EVENT, errorText, RUN_ERROR_EVENT, SELF_UPDATE_EVENT, type ChatStreamEvent, type RunErrorEvent, type SelfUpdate } from "../api";
+import { api, CHAT_EVENT, ENGINE_EVENT, errorText, PCS_EVENT, RUN_ERROR_EVENT, SELF_UPDATE_EVENT, type ChatStreamEvent, type RunErrorEvent, type SelfUpdate } from "../api";
 import type { AgentDefinition } from "../bindings/AgentDefinition";
 import type { Team } from "../bindings/Team";
 import type { ChatMessage } from "../bindings/ChatMessage";
@@ -12,6 +12,9 @@ import type { EngineEvent } from "../bindings/EngineEvent";
 import type { GroupPolicy } from "../bindings/GroupPolicy";
 import type { NoahProgram } from "../bindings/NoahProgram";
 import type { Overview } from "../bindings/Overview";
+import type { Pcs } from "../bindings/Pcs";
+import type { Prefer } from "../bindings/Prefer";
+import type { ProjectSharing } from "../bindings/ProjectSharing";
 import type { RunDetail } from "../bindings/RunDetail";
 import type { ProviderId } from "../bindings/ProviderId";
 import type { SessionSummary } from "../bindings/SessionSummary";
@@ -19,17 +22,26 @@ import type { WorkflowDefinition } from "../bindings/WorkflowDefinition";
 import type { WorkflowIssue } from "../bindings/WorkflowIssue";
 import { setLanguage as setDictionary, language as savedLanguage, t, type Language } from "../i18n";
 import { rustText } from "../i18n/rust-text";
+import { pullSummary } from "../pcs/pull-model";
+import { ALL_AGENTS } from "../workspace/run-commands";
 
 export const CLIS: readonly ProviderId[] = ["claude_code", "codex_cli", "antigravity"];
 export const isCli = (id: string): id is ProviderId => (CLIS as readonly string[]).includes(id);
-export type Page = "workspace" | "chat" | "agents" | "tokens" | "settings";
+export type Page = "workspace" | "pcs" | "chat" | "agents" | "accounts" | "tokens" | "settings";
 export type Theme = "auto" | "light" | "dark";
-export type SettingsSection = "clis" | "appearance" | "updates" | "data";
+export type SettingsSection = "appearance" | "updates" | "data" | "about";
 export type AgentsTab = "agents" | "teams" | "workflows";
 
 export interface Notice {
   kind: "error" | "info";
   text: string;
+}
+
+/** Files two PCs changed in the same place, waiting for the user to pick a version. */
+export interface Clash {
+  project: string;
+  pc: string;
+  files: string[];
 }
 
 export interface State {
@@ -48,9 +60,11 @@ export interface State {
   chatOpen: boolean;
   /** "Let agents run commands": used by a new run and by Retry. */
   allowShell: boolean;
-  /** The teams chosen for the next run; only their agents take work. */
+  /** The teams chosen for the next run; only their agents take work. Every agent until the user says otherwise. */
   runTeams: string[];
   runs: SessionSummary[];
+  /** False until the open project's runs were read, so that "no runs yet" is said only when it is so. */
+  runsRead: boolean;
   runId: string | null;
   detail: RunDetail | null;
   /** The latest text each working agent printed, by task id ("orchestrator" while planning). */
@@ -73,6 +87,13 @@ export interface State {
   /** Text handed to the command bar (from a chat suggestion); the bar takes it and clears it. */
   draft: string | null;
   notice: Notice | null;
+  /** This PC among the user's PCs. */
+  pcs: Pcs | null;
+  /** How the open project compares with the other PCs; `null` until they were asked. */
+  sharing: ProjectSharing | null;
+  /** A project is being brought up to date. */
+  pulling: boolean;
+  clash: Clash | null;
   /** A newer version of AI Workspace itself. */
   selfUpdate: SelfUpdate;
 }
@@ -85,7 +106,7 @@ const LIVE_LIMIT = 200_000;
 
 function savedRunTeams(): string[] {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem("noah.runTeams") ?? "[]");
+    const value: unknown = JSON.parse(localStorage.getItem("noah.runTeams") ?? `["${ALL_AGENTS}"]`);
     return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
   } catch {
     return [];
@@ -104,7 +125,7 @@ function savedCli(): ProviderId {
 
 let state: State = {
   page: "workspace",
-  settingsSection: "clis",
+  settingsSection: "appearance",
   agentsTab: "agents",
   language: savedLanguage(),
   theme: savedTheme(),
@@ -116,6 +137,7 @@ let state: State = {
   allowShell: false,
   runTeams: savedRunTeams(),
   runs: [],
+  runsRead: false,
   runId: null,
   detail: null,
   live: {},
@@ -131,6 +153,10 @@ let state: State = {
   chatStream: "",
   draft: null,
   notice: null,
+  pcs: null,
+  sharing: null,
+  pulling: false,
+  clash: null,
   selfUpdate: { step: "idle" },
 };
 
@@ -235,7 +261,7 @@ export async function loadRuns(): Promise<void> {
     return;
   }
   const runs = await api.listRuns(project);
-  if (state.project === project) set({ runs });
+  if (state.project === project) set({ runs, runsRead: true });
 }
 
 export async function loadDetail(): Promise<void> {
@@ -274,6 +300,8 @@ export async function init(): Promise<void> {
   const selfUpdate = await attempt(() => api.selfUpdateState());
   if (selfUpdate) set({ selfUpdate });
   await listen<EngineEvent>(ENGINE_EVENT, (event) => onEngineEvent(event.payload));
+  await listen(PCS_EVENT, () => void loadPcs());
+  await attempt(loadPcs);
   await listen<RunErrorEvent>(RUN_ERROR_EVENT, (event) => {
     notify("error", rustText(event.payload.message));
     scheduleRefresh(event.payload.sessionId);
@@ -287,7 +315,7 @@ export async function init(): Promise<void> {
 
 export async function selectProject(path: string): Promise<void> {
   localStorage.setItem("noah.project", path);
-  set({ project: path, runId: null, detail: null, live: {}, working: {}, runs: [], workflows: [], chat: [], chatStream: "" });
+  set({ project: path, runId: null, detail: null, live: {}, working: {}, runs: [], runsRead: false, workflows: [], chat: [], chatStream: "", sharing: null });
   await attempt(loadRuns);
   await attempt(loadProjectData);
   const first = state.runs[0];
@@ -339,10 +367,12 @@ export async function openProject(path: string): Promise<void> {
 /** The sidebar's Workspace always shows the list of projects. */
 export function openWorkspaceHome(): void {
   set({ page: "workspace", inProject: false });
+  void loadOverview();
 }
 
 export function goHome(): void {
   set({ inProject: false });
+  void loadOverview();
 }
 
 export async function selectRun(id: string): Promise<void> {
@@ -378,6 +408,96 @@ export async function undoRun(): Promise<number | undefined> {
   const changes = await attempt(() => api.undoRun(id));
   scheduleRefresh(id);
   return changes?.length;
+}
+
+// ----- the user's PCs
+
+export async function loadPcs(): Promise<void> {
+  set({ pcs: await api.pcs() });
+}
+
+/** Turns the connection on or off, or changes its key or addresses. */
+export async function changePcs(work: () => Promise<Pcs>): Promise<boolean> {
+  const pcs = await attempt(work);
+  if (!pcs) return false;
+  set({ pcs });
+  return true;
+}
+
+/** Counts the questions about the open project and what makes their answers old, such as a pull. */
+let asked = 0;
+
+/** Asks the other PCs how their copy of the open project compares. Quiet: it runs in the background. */
+export async function loadSharing(): Promise<void> {
+  if (!state.pulling) await compare();
+}
+
+async function compare(): Promise<void> {
+  const project = state.project;
+  if (!project) return;
+  const question = ++asked;
+  try {
+    const sharing = await api.projectSharing(project);
+    // An answer from before a pull would offer the same pull again.
+    if (state.project === project && question === asked) set({ sharing });
+  } catch {
+    // The next look tries again; a pull says what is wrong.
+  }
+}
+
+export async function shareProject(project: string, on: boolean): Promise<void> {
+  await attempt(() => api.shareProject(project, on));
+  if (project === state.project) await loadSharing();
+}
+
+/** The one button: takes over what is new on the other PCs. False when the user has to act first. */
+export async function pullProject(project: string, prefer: Prefer | null = null): Promise<boolean> {
+  if (state.pulling) return false;
+  asked++;
+  set({ pulling: true });
+  const result = await attempt(() => api.pullProject(project, prefer));
+  // A clash is asked about in its own dialog; anything that did come first is still said.
+  if (result && (!result.clash || result.pulled.length > 0)) {
+    const { kind, text } = pullSummary(result);
+    notify(kind, text);
+  }
+  // Until the others have answered, the button would offer what just came.
+  if (project === state.project && !result?.clash) await compare();
+  set({ pulling: false, clash: result?.clash ? { project, ...result.clash } : null });
+  if (!result) return false;
+  if (result.clash) void loadSharing();
+  return !result.clash && result.problems.length === 0;
+}
+
+export function closeClash(): void {
+  set({ clash: null });
+}
+
+/** Makes a new folder from another PC's project. */
+export async function takeProject(pc: string, id: string): Promise<void> {
+  const path = await attempt(() => api.takeProject(pc, id));
+  if (!path) return;
+  await loadOverview();
+  notify("info", t("pcs.taken", { path }));
+}
+
+/** Says that a folder here and a project there are the same one, then brings it up to date. */
+export async function joinProject(project: string, id: string): Promise<void> {
+  const joined = await attempt(async () => {
+    await api.joinProject(project, id);
+    return true;
+  });
+  if (joined) await pullProject(project);
+}
+
+export async function undoPull(project: string): Promise<void> {
+  if (state.pulling) return;
+  asked++;
+  set({ pulling: true });
+  const files = await attempt(() => api.undoPull(project));
+  if (files !== undefined) notify("info", t("sync.undone", { files }));
+  if (project === state.project) await compare();
+  set({ pulling: false });
 }
 
 // ----- live events
@@ -443,6 +563,16 @@ export function selectTeam(current: State): readonly AgentDefinition[] {
     teamCache = { agents: current.agents, steps, team: [...current.agents, ...steps] };
   }
   return teamCache.team;
+}
+
+/** The accounts that worked in the open run, as one text: the same text means nothing changed. */
+export function selectNames(current: State): string {
+  const names = new Set<string>();
+  for (const { payload } of current.detail?.events ?? NONE) {
+    const event = payload as Partial<Extract<EngineEvent, { type: "account" }>> | null;
+    if (event?.type === "account" && event.provider && event.account) names.add(`${t(`provider.${event.provider}`)} ${event.account}`);
+  }
+  return [...names].join(", ");
 }
 
 // ----- workflows

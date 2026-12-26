@@ -1,4 +1,4 @@
-# Fills in the system's Open or Save dialog that process $ProcessId is showing: puts $Path in the
+# Fills in the system's Open, Save or folder dialog that process $ProcessId is showing: puts $Path in the
 # file name box and presses the dialog's Open/Save button. Used by the end-to-end test.
 param(
   [Parameter(Mandatory = $true)][int]$ProcessId,
@@ -22,6 +22,7 @@ public static class FileDialog {
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, string l);
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
 
   static string ClassOf(IntPtr window) {
@@ -42,14 +43,20 @@ public static class FileDialog {
     foreach (var dialog in dialogs) {
       IntPtr box = IntPtr.Zero;
       EnumChildWindows(dialog, (child, _) => {
-        // The file name box: 1001 in a Save dialog, 1148 in an Open dialog.
+        // The file name box: 1001 in a Save dialog, 1148 in an Open dialog. 1152 is the folder dialog's
+        // only one, but another dialog may have it beside its own.
         int id = GetDlgCtrlID(child);
-        if (ClassOf(child) == "Edit" && (id == 1001 || id == 1148) && IsWindowVisible(child)) { box = child; return false; }
+        if (ClassOf(child) != "Edit" || !IsWindowVisible(child)) return true;
+        if (id == 1001 || id == 1148) { box = child; return false; }
+        if (id == 1152) box = child;
         return true;
       }, IntPtr.Zero);
       IntPtr button = GetDlgItem(dialog, 1);
       if (box == IntPtr.Zero || button == IntPtr.Zero) continue;
-      SendMessage(box, 0x000C /* WM_SETTEXT */, IntPtr.Zero, path);
+      // As if it were typed over what is there: some versions of Windows keep the suggested name when the
+      // text is only set.
+      SendMessage(box, 0x00B1 /* EM_SETSEL */, IntPtr.Zero, new IntPtr(-1));
+      SendMessage(box, 0x00C2 /* EM_REPLACESEL */, new IntPtr(1), path);
       PostMessage(button, 0x00F5 /* BM_CLICK */, IntPtr.Zero, IntPtr.Zero);
       return "filled";
     }

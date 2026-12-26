@@ -1,5 +1,6 @@
 /** Turns stored run events, NOAH 2's own and those imported from NOAH 1, into activity lines. */
 import type { EngineEvent } from "../bindings/EngineEvent";
+import type { ProviderId } from "../bindings/ProviderId";
 import type { StoredEvent } from "../bindings/StoredEvent";
 import { en } from "../i18n/en";
 import { statusLabel, t, type MessageKey } from "../i18n";
@@ -41,7 +42,7 @@ export function toneOf(status: string): Tone {
 function isEngineEvent(value: unknown): value is EngineEvent {
   if (typeof value !== "object" || value === null) return false;
   const type = (value as { type?: unknown }).type;
-  return typeof type === "string" && ["run_status", "task_status", "agent", "files_restored", "plan", "switched"].includes(type);
+  return typeof type === "string" && ["run_status", "task_status", "agent", "files_restored", "plan", "switched", "account"].includes(type);
 }
 
 function text(value: unknown): string {
@@ -61,6 +62,11 @@ export interface Names {
 }
 
 const BY_ID: Names = { task: (id) => id, agent: (id) => id };
+
+/** Runs from before accounts could be chosen name none. */
+function withAccount(provider: ProviderId, account: string | null | undefined): string {
+  return account ? `${t(`provider.${provider}`)} ${account}` : t(`provider.${provider}`);
+}
 
 export function describe(event: StoredEvent, names: Names = BY_ID): ActivityLine {
   const base = { id: event.id, time: event.timestamp, taskId: null as string | null };
@@ -92,8 +98,16 @@ export function describe(event: StoredEvent, names: Names = BY_ID): ActivityLine
         ...base,
         taskId: payload.task_id,
         tone: "warning",
-        title: t("activity.switched", { from: t(`provider.${payload.from}`), to: t(`provider.${payload.to}`) }),
+        title: t("activity.switched", { from: withAccount(payload.from, payload.from_account), to: withAccount(payload.to, payload.to_account) }),
         detail: rustText(payload.reason),
+      };
+    case "account":
+      return {
+        ...base,
+        taskId: payload.task_id,
+        tone: "neutral",
+        title: t("activity.account", { agent: names.agent(payload.agent_id), account: withAccount(payload.provider, payload.account) }),
+        detail: "",
       };
     case "agent": {
       const inner = payload.event;

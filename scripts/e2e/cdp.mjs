@@ -75,3 +75,12 @@ export async function connect(port) {
 
   return { send, ev, sleep, waitFor, invoke, type, click, button, drag, screenshot, errors, close: () => ws.close() };
 }
+
+/** The project's views by subject, as the window groups them. */
+const SUBJECT = { tree: "now", progress: "now", details: "now", activity: "past", runs: "past", git: "files", notes: "knowledge", memory: "knowledge" };
+
+/** Opens one view of the project: its subject first, then the view itself. */
+export async function openTab(page, view) {
+  await page.click(`document.querySelector("#group-${SUBJECT[view]}")`);
+  await page.click(`document.querySelector("#tab-${view}")`);
+}

@@ -7,7 +7,7 @@ use crate::{AppState, CommandResult, fail, lock, provider};
 use noah_core::agents::{AUTO_MODEL, AgentDefinition, AgentGroup, OutputKind};
 use noah_core::project_key;
 use noah_core::results::{AgentResult, InvocationKind};
-use noah_engine::{AccountHomes, AgentCaller, CallRequest, CliCaller};
+use noah_engine::{AccountHomes, AgentCaller, CallRequest, CliCaller, Login};
 use noah_providers::adapter::TokenUse;
 use noah_providers::fallback;
 use noah_providers::runner::Cancel;
@@ -200,7 +200,7 @@ pub async fn chat_send(
     };
     agent.validate()?;
     let id = chat_id(&project);
-    let (folder, history, backup, cancel, _guard) = {
+    let (folder, history, notes, backup, cancel, _guard) = {
         let mut store = lock(&state)?;
         let folder = known_project(&store, &project)?;
         let (cancel, guard) = state.chat.begin()?;
@@ -212,9 +212,15 @@ pub async fn chat_send(
             .collect();
         store.add_chat_message(&id, Some(&project), "user", &text, &json!({}))?;
         let backup = crate::accounts::backup_order(&store)?;
-        (folder, history, backup, cancel, guard)
+        let notes = store.shared_notes(&project)?;
+        (folder, history, notes, backup, cancel, guard)
     };
     let shared = share_project.then_some(folder);
+    // What the agents found out about the project, so the answer needs less reading.
+    let notes = match &shared {
+        Some(folder) => noah_engine::shared_digest(folder, notes),
+        None => Vec::new(),
+    };
     let folder_name = shared
         .as_ref()
         .and_then(|folder| folder.file_name())
@@ -257,11 +263,13 @@ pub async fn chat_send(
     let result = loop {
         let request = CallRequest {
             agent: agent.clone(),
+            login: Login::Active,
             kind: InvocationKind::Chat,
             data: json!({
                 "message": text,
                 "history": history,
                 "project": folder_name,
+                "sharedNotes": notes,
             }),
             workdir: workdir.clone(),
             allow_shell: false,

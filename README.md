@@ -9,7 +9,7 @@ coordinates the official AI CLIs you are already signed in to: Claude Code, Code
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/workspace-dark.png">
-  <img src="docs/pictures/workspace-light.png" alt="AI Workspace showing a finished run as a tree: the Orchestrator, its agents and their tasks" width="860">
+  <img src="docs/pictures/workspace-light.png" alt="AI Workspace showing a run at work as a tree: the Orchestrator, its agents and their tasks" width="860">
 </picture>
 
 <picture>
@@ -17,34 +17,56 @@ coordinates the official AI CLIs you are already signed in to: Claude Code, Code
   <img src="docs/pictures/tokens-light.png" alt="The Tokens page: a column for each day of a month, coloured by CLI, above a table of models" width="860">
 </picture>
 
+## Start in three steps
+
+1. **Connect an AI account.** Use the Claude, ChatGPT or Google account you already have.
+2. **Choose the project's folder.** An empty one is fine too.
+3. **Say what you want**, as you would tell a person, and watch the work happen.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/start-dark.png">
+  <img src="docs/pictures/start-light.png" alt="The first screen: three numbered steps, the first one done and the second one next" width="860">
+</picture>
+
 AI Workspace is an Extension of [NOAH](https://github.com/thanakorn-official/NOAH), which installs it,
 keeps it up to date and connects your AI providers. It also works on its own.
 
 ## What it does
 
-- **Workspace:**
+- **Projects:**
   - type a request and watch the run as a live tree: Orchestrator → Easy / Medium / Hard →
-    agent → task;
+    agent → task. **Go**, one line under the run, says whether it is planning, doing or checking,
+    what is done, what is being worked on and what comes next;
+  - the first run asks, in three short steps that are filled in already, what the project is and when it is
+    finished, which account manages the work and which ones help, and which parts may change. It can ask
+    once or before every run, and keep going until the managing account finds nothing missing;
+  - who plans, which teams work and whether agents may run commands wait behind **More options**;
   - click any part to see its input, output, live text and history;
   - pause, pause now, resume, stop, retry failed tasks, and undo the whole run;
-  - an Activity panel and run history sit at the bottom.
+  - **Files and Git:** a folder can hold several projects, each with a Git of its own. See what each one
+    changed and commit the files you choose;
+  - **Knowledge:** the notes the agents leave for each other, so that they do not each read the whole
+    project, and your own project memory.
+- **My PCs:** your PCs that have the same key work on the same projects. One button brings a project
+  up to date with another PC, uncommitted files included, and can be undone. PCs talk to each other
+  directly, encrypted, with nothing in between.
 - **Ask:** ask one CLI about the project without starting a run, and hand a suggested task to the
   command bar. Questions about anything else belong in
   [Chat](https://github.com/thanakorn-official/Chat), one click away.
 - **Agents:**
   - the agents in each group: instructions, CLI, model, effort, tools and allowed paths;
   - a **Workflows** tab for drawing your own run as steps, with review steps and decisions.
+- **AI accounts:** whether each CLI is installed and signed in, its accounts, how much of its limits is
+  used, its models, and which CLI takes over when one cannot be used.
 - **Tokens:** how many tokens the AI CLIs on this computer used, by day, model and folder, whether they
   were started here or in a terminal. It reads the logs that Claude Code, Codex, Antigravity, Gemini CLI
   and Copilot CLI keep, only on this computer, and takes numbers, model names and folders from them.
   Tasks and answers in this app say what they used too.
 - **Settings:**
-  - CLIs: whether each one is installed and signed in, how much of its limits is used, and
-    its models;
-  - updates: on their own, or when you say so;
-  - group rules;
   - theme (auto, light, dark) and language (English, Thai);
-  - Data: backups, restore, JSON export and the NOAH 1 import.
+  - updates: on their own, or when you say so;
+  - Data: backups, restore, JSON export and the NOAH 1 import;
+  - About: the licence, and the software of others inside.
 
 ## How your project stays safe
 
@@ -54,7 +76,8 @@ Agents edit files directly, and Git is the way back:
 - changes outside a task's allowed paths are put back;
 - failed or paused attempts are undone.
 
-Your branch, index and stash are not touched, and nothing is pushed. Agents can run commands only
+A run does not touch your branch, index or stash. Commits are made only when you press Commit, or
+come along when you pull from another of your PCs. Nothing is ever pushed. Agents can run commands only
 if you turn that on for a run. Details are in [docs/SECURITY.md](docs/SECURITY.md).
 
 AI Workspace has no account, no server and no telemetry, and needs no API keys. Usage counts against
@@ -97,7 +120,8 @@ src/bindings/                TypeScript types generated from Rust (do not edit)
 src-tauri/src/               the app: commands, dialogs, chat, backups
 src-tauri/crates/noah-core   agents, groups, routing, plans, results, statuses, workflows
 src-tauri/crates/noah-store  SQLite, migrations, backups, export, NOAH 1 import
-src-tauri/crates/noah-gitops checkpoints, snapshots, changes, restore, path scopes
+src-tauri/crates/noah-gitops checkpoints, snapshots, changes, restore, path scopes, commits, merging PCs
+src-tauri/crates/noah-peers  the user's PCs: finding each other, encrypted questions and answers
 src-tauri/crates/noah-providers  CLI runner, Claude Code / Codex / Antigravity adapters, fake CLI
 src-tauri/crates/noah-engine the task engine
 src-tauri/crates/noah-tokens the tokens in the logs of the CLIs
@@ -118,7 +142,10 @@ scripts/e2e/                 end-to-end and installer tests
 
 - Tasks running side by side work in Git worktrees, which lack ignored files such as installed
   packages; runs that let agents run commands therefore work one task at a time.
-- Multiple accounts per CLI and the backup order across CLIs are in Settings → CLIs, but signing
+- Pulling between PCs has been tested with two copies of a project on one computer, not yet between two
+  real PCs. Two PCs that changed the same lines have to choose one version for each pull; there is no
+  editor for merging by hand.
+- Multiple accounts per CLI and the backup order across CLIs are on the AI accounts page, but signing
   in to an added account and moving work to a backup CLI have only been tested with the fake CLI,
   not with real accounts.
 - Whole runs have been tried with a real Claude Code account. Codex and Antigravity runs have only been

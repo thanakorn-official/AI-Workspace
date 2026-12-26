@@ -4,11 +4,13 @@ mod backup;
 mod legacy;
 mod library;
 mod runs;
+mod shared;
 
 pub use backup::{BackupInfo, inspect_backup, replace_with_backup};
 pub use legacy::{ImportReport, LegacySources, import_legacy};
 pub use library::ChatMessage;
 pub use runs::{NewSession, SessionRow, TaskRow};
+pub use shared::{NewNote, NoteFile, SharedNote};
 
 use noah_core::agents::{AgentDefinition, default_agents, default_icon};
 use noah_core::project_key;
@@ -220,6 +222,20 @@ const MIGRATIONS: &[&str] = &[
       SELECT 'general', kind, NULL, title, created_at, updated_at FROM chats WHERE id = 'gemini';
     UPDATE chat_messages SET chat_id = 'general' WHERE chat_id = 'gemini';
     DELETE FROM chats WHERE id = 'gemini';
+    "#,
+    // 12: short facts agents found out about a project, so the next ones need not read it again.
+    r#"
+    CREATE TABLE IF NOT EXISTS shared_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_key TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      task_id TEXT,
+      source TEXT NOT NULL,
+      text TEXT NOT NULL,
+      files_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS shared_notes_project_idx ON shared_notes(project_key, id);
     "#,
 ];
 
@@ -839,13 +855,14 @@ impl Store {
 
     /// Row count of a table, for import reports and tests. Only known table names are accepted.
     pub fn count(&self, table: &str) -> Result<i64> {
-        const TABLES: [&str; 11] = [
+        const TABLES: [&str; 12] = [
             "projects",
             "sessions",
             "tasks",
             "events",
             "agents",
             "project_memory",
+            "shared_notes",
             "workflows",
             "chats",
             "chat_messages",

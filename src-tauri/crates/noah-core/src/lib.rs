@@ -6,6 +6,8 @@ pub mod agents;
 pub mod plan;
 pub mod results;
 pub mod routing;
+pub mod setup;
+pub mod shared;
 pub mod status;
 pub mod teams;
 pub mod workflow;

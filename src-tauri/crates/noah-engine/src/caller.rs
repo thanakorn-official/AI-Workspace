@@ -15,8 +15,21 @@ use noah_providers::runner::Cancel;
 use noah_providers::{Invocation, Outcome, ProviderError, ProviderEvent, adapter, invoke, prompt};
 use serde_json::Value;
 
+/// Which login of a CLI a call uses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Login {
+    /// The one that is active in Settings.
+    #[default]
+    Active,
+    /// The user's normal login.
+    Normal,
+    /// The login folder of an added account.
+    Folder(PathBuf),
+}
+
 pub struct CallRequest {
     pub agent: AgentDefinition,
+    pub login: Login,
     pub kind: InvocationKind,
     /// The task, plan request or review evidence, sent to the agent as untrusted data.
     pub data: Value,
@@ -71,12 +84,16 @@ impl CliCaller {
         }
     }
 
-    fn env(&self, provider: ProviderId) -> Vec<(String, String)> {
-        let home = self
-            .account_homes
-            .lock()
-            .ok()
-            .and_then(|homes| homes.get(&provider).cloned());
+    fn env(&self, provider: ProviderId, login: &Login) -> Vec<(String, String)> {
+        let home = match login {
+            Login::Active => self
+                .account_homes
+                .lock()
+                .ok()
+                .and_then(|homes| homes.get(&provider).cloned()),
+            Login::Normal => None,
+            Login::Folder(folder) => Some(folder.clone()),
+        };
         cli_environment(provider, self.source_env.clone(), home.as_deref())
     }
 
@@ -105,7 +122,7 @@ impl AgentCaller for CliCaller {
         on_event: &(dyn Fn(ProviderEvent) + Send + Sync),
     ) -> Result<Outcome, ProviderError> {
         let provider = request.agent.provider_id;
-        let env = self.env(provider);
+        let env = self.env(provider, &request.login);
         let install = self
             .install(provider, &env)
             .await

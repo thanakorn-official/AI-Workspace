@@ -27,7 +27,8 @@ after hash checks. The product owner chose the change.
   shows an error; it is never deleted for good. "Show folder" opens a folder on Home in Explorer.
 - It can ask Rust to open NOAH or its Chat, and nothing else: the two programs are looked for where
   their installers put them, and otherwise NOAH's download page, one fixed address, opens in the browser.
-- The program itself connects to one place, GitHub, for updates of AI Workspace.
+- The program itself connects to one place on the internet, GitHub, for updates of AI Workspace. It talks
+  to the user's other PCs only after the user made or entered a key (see [Other PCs](#other-pcs)).
 - Files for backup, restore and export are chosen in the system's own dialogs, which run in Rust.
   The window cannot name a file to write or restore. A restore uses the file chosen in that dialog
   and inspected, after the user confirms.
@@ -97,8 +98,11 @@ permissions and can reach files outside the project; only the prompt asks it to 
   and no folder is made for it.
 - Clean/smudge filters and merge drivers from the repository's config are turned off for AI Workspace's
   own calls, so a snapshot never runs a program.
-- Snapshots are commit objects built with a temporary index and kept under `refs/noah/`. The
-  user's branch, index, stash and remotes are never changed, and nothing is pushed.
+- Snapshots are commit objects built with a temporary index and kept under `refs/noah/`. A run never
+  changes the user's branch, index, stash or remotes, and nothing is ever pushed.
+- Two things move the user's branch, both only when the user presses a button: **Commit** in Files and
+  Git, with the chosen files, and a **pull from another PC**, which only goes forward and can be undone.
+  For the commit's author and line endings, and for nothing else, the user's own Git settings are read.
 - Snapshots include uncommitted and new files that `.gitignore` does not exclude. A secret file
   that is not ignored is copied into the local Git object store by the first snapshot.
 - Path scopes are relative globs. Absolute paths, drive letters and `..` are refused.
@@ -111,6 +115,29 @@ permissions and can reach files outside the project; only the prompt asks it to 
   permissions) are put back from the snapshot, and the attempt is told why. This check happens
   after the edit. Until it runs, the file was changed on disk, and a command can still have
   touched files outside the project.
+
+## Other PCs
+
+Off until the user makes a key, enters one from another PC, or uses the one Multi-Desk has on this PC.
+Until then no port is open.
+
+- **The key is the whole lock.** Every connection is encrypted and both sides prove that they have the key
+  (Noise, `NNpsk0_25519_ChaChaPoly_BLAKE2s`). Without it a PC cannot learn a project's name. Whoever has
+  it can read every shared project, so it is for the user's own PCs only.
+- **Where the key is.** In `<data>\pcs.json`, sealed with Windows' own protection for this user (DPAPI). It is
+  not in the database, so not in backups or exports, and never in a log or event. It goes to the window
+  only when the user presses Show key or Copy key; that is the one secret the window can ever get.
+- **Read only.** The other PC can ask which projects are shared, how one stands, and for its files. No
+  question makes this PC write a file, start an agent or run a command.
+- **Only ticked projects** are visible, and files that `.gitignore` excludes, such as `.env`, are never
+  sent. A secret file that is *not* ignored is sent like any other.
+- **What arrives is not trusted.** Git recomputes the checksum of every object, and nothing is
+  taken over unless all of it arrived. Paths outside the project or inside `.git` are refused. Hooks and
+  filters stay off. Nothing that arrives is run; an agent that reads it treats it like the rest of the
+  project.
+- **Limits.** Questions and answers are capped, at most 12 are answered at once, and a silent connection is
+  closed. Windows asks once whether AI Workspace may be reached on the network.
+- Changing the key on one PC cuts it off from the others. Copies they already have stay theirs.
 
 ## Data
 
@@ -138,6 +165,8 @@ permissions and can reach files outside the project; only the prompt asks it to 
 - **API keys of versions before 2.0:** those versions kept a Gemini key and the keys of added APIs in
   Windows Credential Manager. AI Workspace no longer reads them; delete the entries that start with
   "NOAH" and end in "API key" there.
+- **Shared notes and project setup** are kept in the same database, unencrypted, and go to the CLIs of the
+  agents they are for. Notes are written by agents, labelled untrusted, and can be deleted.
 - **Project memory:** sent to the CLI of every agent set to use it, so it reaches that CLI's
   service like the rest of the prompt. The editor tells the user not to put passwords or keys in
   it.
@@ -146,10 +175,12 @@ permissions and can reach files outside the project; only the prompt asks it to 
 
 ## Test hooks
 
-Two environment variables exist for the end-to-end test and change nothing when unset:
+Three environment variables exist for the end-to-end tests and change nothing when unset:
 - `NOAH_DATA_DIR` moves AI Workspace's data, NOAH 1 import source included, to another folder, and turns off
   the look for updates and the check for an open window;
-- `NOAH_CLI_HOME` makes AI Workspace look for CLIs, and start them, with another home folder.
+- `NOAH_CLI_HOME` makes AI Workspace look for CLIs, and start them, with another home folder;
+- `NOAH_PCS_AT` counts only together with `NOAH_DATA_DIR`, and only with a loopback address: My PCs then
+  listens there, where nothing outside this PC reaches it, and does not search the network.
 
 Anyone who can set environment variables for AI Workspace can already change PATH, so they add no new
 power. Do not document them for end users.
@@ -160,4 +191,5 @@ power. Do not document them for end users.
 - The history database and backups are not encrypted.
 - The installer has no Windows publisher certificate. Updates are checked against NOAH's own signing
   key, and one that does not match is not installed.
+- One key for all PCs: a lost PC means a new key on the others.
 - No external security review has been done.

@@ -1,24 +1,34 @@
 /** Typed calls into NOAH's Rust commands. Types come from src/bindings, generated from the Rust code. */
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentDefinition } from "./bindings/AgentDefinition";
+import type { AccountChoice } from "./bindings/AccountChoice";
 import type { AgentPack } from "./bindings/AgentPack";
 import type { BackupInfo } from "./bindings/BackupInfo";
 import type { Change } from "./bindings/Change";
 import type { ChatMessage } from "./bindings/ChatMessage";
+import type { FarProjectRow } from "./bindings/FarProjectRow";
 import type { GroupPolicy } from "./bindings/GroupPolicy";
 import type { ImportReport } from "./bindings/ImportReport";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { NoahProgram } from "./bindings/NoahProgram";
 import type { Opened } from "./bindings/Opened";
 import type { Overview } from "./bindings/Overview";
+import type { Pcs } from "./bindings/Pcs";
+import type { Prefer } from "./bindings/Prefer";
+import type { ProjectInfo } from "./bindings/ProjectInfo";
 import type { ProjectRow } from "./bindings/ProjectRow";
+import type { ProjectSetup } from "./bindings/ProjectSetup";
+import type { ProjectSharing } from "./bindings/ProjectSharing";
 import type { ProviderId } from "./bindings/ProviderId";
+import type { PullResult } from "./bindings/PullResult";
 import type { Team } from "./bindings/Team";
 import type { ProviderStatus } from "./bindings/ProviderStatus";
 import type { AccountList } from "./bindings/AccountList";
 import type { PriorityEntry } from "./bindings/PriorityEntry";
 import type { RunDetail } from "./bindings/RunDetail";
 import type { SessionSummary } from "./bindings/SessionSummary";
+import type { SetupInfo } from "./bindings/SetupInfo";
+import type { SharedNote } from "./bindings/SharedNote";
 import type { TokenReport } from "./bindings/TokenReport";
 import type { Usage } from "./bindings/Usage";
 import type { WorkflowDefinition } from "./bindings/WorkflowDefinition";
@@ -30,6 +40,8 @@ export const ENGINE_EVENT = "noah://engine";
 export const RUN_ERROR_EVENT = "noah://run-error";
 export const CHAT_EVENT = "noah://chat";
 export const SELF_UPDATE_EVENT = "noah://self-update";
+/** Another PC came or went. It carries nothing; the window asks again. */
+export const PCS_EVENT = "noah://pcs";
 
 /** An Instant Chat answer while it is being written: the text so far. */
 export interface ChatStreamEvent {
@@ -80,6 +92,37 @@ export const api = {
   stopRun: (id: string) => invoke<void>("stop_run", { id }),
   undoRun: (id: string) => invoke<Change[]>("undo_run", { id }),
 
+  /** The projects inside the folder, and what each changed since its newest commit. */
+  folderProjects: (project: string) => invoke<ProjectInfo[]>("list_folder_projects", { project }),
+  fileChange: (project: string, path: string, file: string) => invoke<string>("project_file_change", { project, path, file }),
+  /** Commits only these files, in the user's own name; nothing is pushed. */
+  commitProject: (project: string, path: string, files: string[], message: string) => invoke<string>("commit_project", { project, path, files, message }),
+  startProjectGit: (project: string, path: string) => invoke<void>("start_project_git", { project, path }),
+
+  projectSetup: (project: string) => invoke<SetupInfo>("project_setup", { project }),
+  saveProjectSetup: (project: string, setup: ProjectSetup) => invoke<ProjectSetup>("save_project_setup", { project, setup }),
+  /** `check` also asks each CLI whether the account is signed in, which takes a moment. */
+  accountChoices: (check: boolean) => invoke<AccountChoice[]>("account_choices", { check }),
+
+  /** The user's PCs. The key never comes here, except with showPcsKey, when the user asks to see it. */
+  pcs: () => invoke<Pcs>("pcs"),
+  connectPcs: (on: boolean) => invoke<Pcs>("connect_pcs", { on }),
+  newPcsKey: () => invoke<Pcs>("new_pcs_key"),
+  enterPcsKey: (key: string) => invoke<Pcs>("enter_pcs_key", { key }),
+  useMultiDeskKey: () => invoke<Pcs>("use_multi_desk_key"),
+  showPcsKey: () => invoke<string>("show_pcs_key"),
+  savePcAddresses: (addresses: string[]) => invoke<Pcs>("save_pc_addresses", { addresses }),
+  farProjects: () => invoke<FarProjectRow[]>("far_projects"),
+  sharedProjects: () => invoke<string[]>("shared_projects"),
+  shareProject: (project: string, on: boolean) => invoke<void>("share_project", { project, on }),
+  projectSharing: (project: string) => invoke<ProjectSharing>("project_sharing", { project }),
+  /** `prefer` settles files both PCs changed in the same place; `null` asks first. */
+  pullProject: (project: string, prefer: Prefer | null) => invoke<PullResult>("pull_project", { project, prefer }),
+  /** Asks where the copy should go; `null` when the user cancels. */
+  takeProject: (pc: string, id: string) => invoke<string | null>("take_project", { pc, id }),
+  joinProject: (project: string, id: string) => invoke<void>("join_project", { project, id }),
+  undoPull: (project: string) => invoke<number>("undo_pull", { project }),
+
   listTeams: () => invoke<Team[]>("list_teams"),
   saveTeam: (team: Team) => invoke<Team[]>("save_team", { team }),
   deleteTeam: (id: string) => invoke<Team[]>("delete_team", { id }),
@@ -105,6 +148,10 @@ export const api = {
   markProjectOpened: (path: string) => invoke<void>("open_project_mark", { path }),
   projectMemory: (project: string) => invoke<string>("get_project_memory", { project }),
   saveProjectMemory: (project: string, content: string) => invoke<string>("save_project_memory", { project, content }),
+
+  /** What the agents wrote down for each other. */
+  sharedNotes: (project: string) => invoke<SharedNote[]>("shared_notes", { project }),
+  deleteSharedNotes: (project: string, ids: number[]) => invoke<SharedNote[]>("delete_shared_notes", { project, ids }),
 
   providerStatus: () => invoke<ProviderStatus[]>("provider_status"),
   providerUsage: (providerId: ProviderId) => invoke<Usage>("provider_usage", { providerId }),

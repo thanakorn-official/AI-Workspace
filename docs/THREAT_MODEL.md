@@ -8,6 +8,7 @@ described in [SECURITY.md](SECURITY.md).
 - The user's project files and Git history.
 - The user's CLI subscriptions: logins held by each CLI, and usage quota.
 - What is sent to a CLI: the request, project files the CLI reads, earlier agent output, diffs.
+- The key of the user's PCs, and through it the projects they share.
 - AI Workspace's local data: run history, event log with command output and the text of edits, chats, agents, workflows,
   backups and exports.
 - The engine's rules: routing, scopes, checks, review and retry limits.
@@ -23,6 +24,8 @@ described in [SECURITY.md](SECURITY.md).
 | Window → app | Command arguments | Only AI Workspace's commands exposed; paths only from added projects or native dialogs; values parsed into Rust types |
 | AI Workspace → Git | Repository config: hooks, filters, merge drivers | Global and system config ignored, hooks to a folder that cannot exist, filters and drivers off |
 | AI Workspace → CLI process | Environment, arguments | Allowlisted environment without keys or endpoint overrides, no shell, Job Object |
+| Other PC → app | Questions, project states, files, notes, memory, setup | Encrypted link that needs the key, typed and capped messages, read-only questions, shared projects only, objects and paths checked, taken over only when the user presses the button |
+| Earlier agents → later agents | Shared notes | Labelled untrusted, length and number capped, dropped when their files change, visible and deletable |
 | Backup file → store | A file the user picks to restore | Integrity check, AI Workspace 2 schema, version not newer, copy of current data first |
 
 ## Threats and responses
@@ -41,12 +44,22 @@ described in [SECURITY.md](SECURITY.md).
   with the `shell` tool, and only for task work. Codex and Antigravity commands run in their own
   sandboxes. Claude Code commands do not, and run with the user's permissions. Every reported
   command is logged.
+- **A stranger on the network.** Without the key a PC cannot complete a connection, so it sees no name, file
+  or answer. *Residual:* it can see that AI Workspace listens on the port, and can waste connections.
+- **The key gets out.** Whoever has it, on a network that reaches the PC, can read shared projects until the
+  key is changed. They still cannot write anything here. The window says to give the key to nobody.
+- **One of the user's PCs is taken over.** It can hand out bad files under a project's name. They arrive only
+  when the user pulls, every one can be seen in Files and Git, and the pull can be undone. *Residual:* a
+  build or an agent that runs commands may run them before anyone looks.
+- **A pull overwrites work.** Changes on both sides are merged, the same lines are asked about first, and
+  the state before is kept in Git for Undo.
+- **A note misleads later agents.** A note cannot widen a scope or skip a check; reviews read the files.
 - **API billing instead of the subscription.** API keys and endpoint overrides are removed from
   the CLI environment, and AI Workspace has no API-key path.
 - **A false update.** An installer runs only when it is signed with NOAH's update key, which is not on
   GitHub in readable form. *Residual:* whoever holds that key and the repository can ship anything.
 - **Leaking local data.** No telemetry and no server. Data leaves the machine only through the
-  CLI the user chose. The database and exports are unencrypted on disk, under the user's profile.
+  CLI the user chose, and to the user's own PCs for projects they share. The database and exports are unencrypted on disk, under the user's profile.
 - **A malicious repository's Git config runs code.** Hooks, filters and merge drivers are
   disabled for AI Workspace's Git calls.
 - **A runaway CLI.** Idle and total time limits, output caps, Job Object kill on stop and on

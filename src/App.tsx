@@ -1,9 +1,12 @@
 /** The window: a rail with the pages, the open page, the floating Instant Chat and a notice line for results and errors. */
-import { Moai } from "@noah/ui";
-import { Bot, ChartColumn, LayoutDashboard, Maximize2, MessageCircle, Settings, Users, Workflow, X } from "lucide-react";
+import { Mark } from "@noah/ui";
+import { Bot, ChartColumn, FolderKanban, KeyRound, Laptop, Maximize2, MessageCircle, Settings, Users, Workflow, X } from "lucide-react";
 import { useEffect } from "react";
+import { AccountsPage } from "./accounts/AccountsPage";
 import { AgentsPage } from "./agents/AgentsPage";
 import { t } from "./i18n";
+import { PcsPage } from "./pcs/PcsPage";
+import { ClashDialog } from "./pcs/SyncBar";
 import { SettingsPage } from "./settings/SettingsPage";
 import { dismissNotice, go, NONE, openAgentsTab, openWorkspaceHome, setChatOpen, useStore } from "./state/store";
 import { TokensPage } from "./tokens/TokensPage";
@@ -12,17 +15,28 @@ import { projectName } from "./workspace/Home";
 import { ChatPanel, useChatShare } from "./workspace/ChatPanel";
 import { WorkspacePage } from "./workspace/Workspace";
 
-type NavItem = "workspace" | "chat" | "agents" | "teams" | "workflows" | "tokens" | "settings";
+type NavItem = "workspace" | "pcs" | "chat" | "agents" | "teams" | "workflows" | "accounts" | "tokens" | "settings";
 
-const MAIN: Array<{ item: NavItem; icon: typeof Bot }> = [
-  { item: "workspace", icon: LayoutDashboard },
-  { item: "chat", icon: MessageCircle },
-  { item: "tokens", icon: ChartColumn },
-];
-const SETUP: Array<{ item: NavItem; icon: typeof Bot }> = [
-  { item: "agents", icon: Bot },
-  { item: "teams", icon: Users },
-  { item: "workflows", icon: Workflow },
+/** Where the work is, then who does it. */
+const GROUPS: Array<{ name: "work" | "team"; items: Array<{ item: NavItem; icon: typeof Bot }> }> = [
+  {
+    name: "work",
+    items: [
+      { item: "workspace", icon: FolderKanban },
+      { item: "pcs", icon: Laptop },
+      { item: "chat", icon: MessageCircle },
+    ],
+  },
+  {
+    name: "team",
+    items: [
+      { item: "accounts", icon: KeyRound },
+      { item: "agents", icon: Bot },
+      { item: "teams", icon: Users },
+      { item: "workflows", icon: Workflow },
+      { item: "tokens", icon: ChartColumn },
+    ],
+  },
 ];
 
 function open(item: NavItem) {
@@ -38,10 +52,12 @@ function open(item: NavItem) {
 
 const LABEL: Record<NavItem, () => string> = {
   workspace: () => t("nav.workspace"),
+  pcs: () => t("nav.pcs"),
   chat: () => t("nav.chat"),
   agents: () => t("nav.agents"),
   teams: () => t("nav.teams"),
   workflows: () => t("wf.tab"),
+  accounts: () => t("nav.accounts"),
   tokens: () => t("tokens.title"),
   settings: () => t("nav.settings"),
 };
@@ -112,12 +128,12 @@ export function App() {
           title={t("chatpage.toggle")}
           onClick={() => (page === "chat" ? undefined : setChatOpen(!chatOpen))}
         >
-          <Moai of="workspace" size={34} />
+          <Mark of="workspace" size={32} />
           <span className="wordmark">AI Workspace</span>
         </button>
-        {[MAIN, SETUP].map((items, index) => (
-          <ul key={index}>
-            {index === 1 && <li className="rail-heading" aria-hidden="true">{t("nav.setup")}</li>}
+        {GROUPS.map(({ name, items }) => (
+          <ul key={name} aria-label={t(`nav.${name}`)}>
+            <li className="rail-heading" aria-hidden="true">{t(`nav.${name}`)}</li>
             {items.map(({ item, icon: Icon }) => (
               <li key={item}>
                 <button type="button" data-page={item} title={LABEL[item]()} aria-current={current === item ? "page" : undefined} onClick={() => open(item)}>
@@ -145,10 +161,14 @@ export function App() {
           </div>
         ) : page === "workspace" ? (
           <WorkspacePage />
+        ) : page === "pcs" ? (
+          <PcsPage />
         ) : page === "chat" ? (
           <ChatPage />
         ) : page === "agents" ? (
           <AgentsPage />
+        ) : page === "accounts" ? (
+          <AccountsPage />
         ) : page === "tokens" ? (
           <TokensPage />
         ) : (
@@ -156,6 +176,7 @@ export function App() {
         )}
       </main>
       <FloatingChat />
+      <ClashDialog />
       <Notice />
     </div>
   );

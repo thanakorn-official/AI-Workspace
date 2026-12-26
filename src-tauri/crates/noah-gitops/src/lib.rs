@@ -6,6 +6,8 @@
 //!   index and stash are never touched.
 //! - Comparing two snapshots gives exactly the files that changed in between.
 //! - Restoring writes files back from a snapshot (or deletes files the snapshot did not have).
+//! - A folder that holds several repositories (or a repository with others inside it) is recorded as
+//!   one: see [`several`].
 //! - A worktree is a second working folder of the same repository, checked out at a snapshot, so a
 //!   task can work beside others without touching the project folder. Its accepted changes are
 //!   copied into the project folder with [`Repo::apply`].
@@ -13,7 +15,13 @@
 //! Git runs without the user's global and system config and with hooks pointed at a folder
 //! that cannot exist, so nothing in the user's own Git setup runs as a side effect.
 
+pub mod exchange;
+pub mod projects;
 pub mod scope;
+mod several;
+
+pub use exchange::{PartPull, PartState, Prefer, PullUndo, Pulled, Standing};
+pub use projects::{ProjectInfo, RepoState};
 
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -60,6 +68,10 @@ pub struct Git {
     /// A path inside the Git program file. No folder can ever be made there, so Git finds no hooks,
     /// and nothing has to be created (or is left behind when NOAH is killed).
     hooks: PathBuf,
+    /// Where the joint snapshots of folders with several repositories are kept.
+    stores: PathBuf,
+    /// Held while a project is exchanged with another PC.
+    exchange: std::sync::Arc<std::sync::Mutex<()>>,
 }
 
 const IDENTITY: [(&str, &str); 4] = [
@@ -89,10 +101,22 @@ impl Git {
             return Err(GitError::NotFound);
         }
         let hooks = program.join("no-hooks");
-        Ok(Self { program, hooks })
+        Ok(Self {
+            program,
+            hooks,
+            stores: std::env::temp_dir().join("noah-snapshots"),
+            exchange: Default::default(),
+        })
     }
 
-    fn command(&self, cwd: &Path) -> Command {
+    /// Keeps joint snapshots in `dir` (the app uses a folder in its data folder).
+    pub fn with_stores(mut self, dir: PathBuf) -> Self {
+        self.stores = dir;
+        self
+    }
+
+    /// `literal` takes every path as it is written; without it, a path can be an exclusion.
+    fn command(&self, cwd: &Path, literal: bool) -> Command {
         let mut command = Command::new(&self.program);
         command
             .current_dir(cwd)
@@ -131,9 +155,13 @@ impl Git {
                 "-c",
                 "commit.gpgsign=false",
                 "-c",
+                "core.longpaths=true",
+                "-c",
             ])
-            .arg(format!("core.hooksPath={}", self.hooks.display()))
-            .arg("--literal-pathspecs");
+            .arg(format!("core.hooksPath={}", self.hooks.display()));
+        if literal {
+            command.arg("--literal-pathspecs");
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -143,7 +171,17 @@ impl Git {
     }
 
     fn run(&self, cwd: &Path, args: &[&str], env: &[(&str, &Path)]) -> Result<String> {
-        let mut command = self.command(cwd);
+        self.run_with(cwd, args, env, true)
+    }
+
+    fn run_with(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        env: &[(&str, &Path)],
+        literal: bool,
+    ) -> Result<String> {
+        let mut command = self.command(cwd, literal);
         command.args(args);
         for (key, value) in env {
             command.env(key, value);
@@ -151,7 +189,7 @@ impl Git {
         let output = command.output()?;
         if !output.status.success() {
             return Err(GitError::Failed {
-                command: args.first().copied().unwrap_or("").to_string(),
+                command: verb(args),
                 detail: String::from_utf8_lossy(&output.stderr)
                     .trim()
                     .chars()
@@ -162,9 +200,39 @@ impl Git {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
+    /// Opens the project folder. When there are repositories inside it, they are opened together with
+    /// it, so a snapshot holds the files of all of them; nothing is created in the folder then.
+    pub fn open(&self, project: &Path, create: bool) -> Result<Repo> {
+        let folder = clean(project.canonicalize()?);
+        if projects::repositories(&folder).is_empty() {
+            return self.open_one(project, create);
+        }
+        several::open(self, &folder)
+    }
+
+    /// Opens the project folder the way it was opened when `reference` was kept: repositories may
+    /// have been added to or taken out of the folder since.
+    pub fn open_holding(&self, project: &Path, reference: &str) -> Result<Repo> {
+        let first = self.open(project, false);
+        if let Ok(repo) = &first
+            && repo.resolve(reference).is_ok()
+        {
+            return first;
+        }
+        let holds = |repo: &Repo| repo.resolve(reference).is_ok();
+        if let Some(repo) = self.open_one(project, false).ok().filter(holds) {
+            return Ok(repo);
+        }
+        let folder = clean(project.canonicalize()?);
+        if let Some(repo) = several::open_kept(self, &folder).filter(holds) {
+            return Ok(repo);
+        }
+        first
+    }
+
     /// The repository that holds `project`, creating one in `project` when there is none and
     /// `create` is true. A repository at a drive root is never used.
-    pub fn open(&self, project: &Path, create: bool) -> Result<Repo> {
+    fn open_one(&self, project: &Path, create: bool) -> Result<Repo> {
         let project = clean(project.canonicalize()?);
         let top = self
             .run(&project, &["rev-parse", "--show-toplevel"], &[])
@@ -194,40 +262,35 @@ impl Git {
             root,
             prefix,
             filter_overrides,
+            joint: None,
         })
     }
 
     /// Clean/smudge filters and merge drivers in the repository's own config start programs; NOAH
     /// turns them off for its own Git calls so a snapshot never runs anything.
     fn filter_overrides(&self, root: &Path) -> Vec<String> {
-        let names = |pattern: &str| -> Vec<String> {
-            self.run(
-                root,
-                &["config", "--local", "--name-only", "--get-regexp", pattern],
-                &[],
-            )
-            .unwrap_or_default()
-            .lines()
-            .map(|line| line.trim().to_string())
-            .filter(|line| !line.is_empty())
-            .collect()
-        };
+        let pattern = r"^(filter\..*\.(clean|smudge|process|required)|merge\..*\.driver)$";
+        let args = ["config", "--local", "--name-only", "--get-regexp", pattern];
+        let names = self.run(root, &args, &[]).unwrap_or_default();
         let mut overrides = Vec::new();
-        for key in names(r"^filter\..*\.(clean|smudge|process|required)$") {
-            let value = if key.to_lowercase().ends_with(".required") {
-                "false"
-            } else {
-                ""
-            };
+        for key in names.lines().map(str::trim).filter(|key| !key.is_empty()) {
+            let key_lower = key.to_lowercase();
+            let is_switch = key_lower.starts_with("filter.") && key_lower.ends_with(".required");
+            let value = if is_switch { "false" } else { "" };
             overrides.push("-c".to_string());
             overrides.push(format!("{key}={value}"));
         }
-        for key in names(r"^merge\..*\.driver$") {
-            overrides.push("-c".to_string());
-            overrides.push(format!("{key}="));
-        }
         overrides
     }
+}
+
+/// The Git command in `args`, past any `-c key=value`.
+fn verb(args: &[&str]) -> String {
+    let mut rest = args;
+    while let ["-c", _, tail @ ..] = rest {
+        rest = tail;
+    }
+    rest.first().copied().unwrap_or("").to_string()
 }
 
 /// Removes the `\\?\` prefix `canonicalize` adds on Windows, so paths compare with Git's output.
@@ -247,6 +310,8 @@ pub struct Repo {
     /// The project folder inside the repository ("" when the project is the repository root).
     prefix: String,
     filter_overrides: Vec<String>,
+    /// Set when the folder holds several repositories.
+    joint: Option<several::Joint>,
 }
 
 impl Repo {
@@ -278,6 +343,9 @@ impl Repo {
         if let Some(parent) = dir.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        if let Some(joint) = &self.joint {
+            return self.add_joint_worktree(joint, dir, snapshot);
+        }
         // Worktrees whose folders are gone (left by a crash) are forgotten first.
         let _ = self.run(&["worktree", "prune"]);
         let target = dir.to_string_lossy().into_owned();
@@ -290,7 +358,7 @@ impl Repo {
             dir.join(&self.prefix)
         };
         std::fs::create_dir_all(&project)?;
-        let repo = self.git.open(&project, false)?;
+        let repo = self.git.open_one(&project, false)?;
         if clean(dir.canonicalize()?) != repo.root {
             let _ = self.remove_worktree(dir);
             return Err(GitError::Invalid(
@@ -303,18 +371,30 @@ impl Repo {
     /// Removes a worktree made by [`Repo::add_worktree`], with whatever is in it.
     pub fn remove_worktree(&self, dir: &Path) -> Result<()> {
         let target = dir.to_string_lossy().into_owned();
-        let removed = self.run(&["worktree", "remove", "--force", "--force", &target]);
+        let removed = self.about_worktrees(&["remove", "--force", "--force", &target]);
         if removed.is_err() && dir.exists() {
             std::fs::remove_dir_all(dir)?;
         }
-        self.run(&["worktree", "prune"])?;
+        self.about_worktrees(&["prune"])?;
         Ok(())
     }
 
     fn run(&self, args: &[&str]) -> Result<String> {
         let mut full: Vec<&str> = self.filter_overrides.iter().map(String::as_str).collect();
         full.extend_from_slice(args);
-        self.git.run(&self.root, &full, &[])
+        match &self.joint {
+            Some(joint) => self.git.run(&self.root, &full, &joint.env(&self.root)),
+            None => self.git.run(&self.root, &full, &[]),
+        }
+    }
+
+    fn about_worktrees(&self, args: &[&str]) -> Result<String> {
+        let mut full = vec!["worktree"];
+        full.extend_from_slice(args);
+        match &self.joint {
+            Some(joint) => self.git.run(joint.store(), &full, &[]),
+            None => self.run(&full),
+        }
     }
 
     fn run_with_index(&self, index: &Path, args: &[&str]) -> Result<String> {
@@ -332,17 +412,24 @@ impl Repo {
 
     /// Records the working folder as a commit object and returns its id. Nothing visible changes.
     pub fn snapshot(&self, message: &str) -> Result<String> {
+        if let Some(joint) = &self.joint {
+            return self.joint_snapshot(joint, message);
+        }
+        self.snapshot_without(message, &[])
+    }
+
+    /// A snapshot that leaves out the folders in `inner`: repositories of their own inside this one,
+    /// which Git would record as a link, or refuse when they have no commit yet.
+    fn snapshot_without(&self, message: &str, inner: &[String]) -> Result<String> {
         let scratch = tempfile::Builder::new().prefix("noah-index-").tempdir()?;
         let index = scratch.path().join("index");
         let head = self.head();
         if let Some(head) = &head {
             self.run_with_index(&index, &["read-tree", head])?;
         }
-        self.run_with_index(&index, &["add", "--all", "--", "."])?;
-        let tree = self
-            .run_with_index(&index, &["write-tree"])?
-            .trim()
-            .to_string();
+        let overrides: Vec<&str> = self.filter_overrides.iter().map(String::as_str).collect();
+        let env = [("GIT_INDEX_FILE", index.as_path())];
+        let tree = several::add_all(&self.git, &self.root, &overrides, &env, inner)?;
         let mut args = vec!["commit-tree", tree.as_str(), "-m", message];
         if let Some(head) = &head {
             args.extend(["-p", head.as_str()]);
@@ -367,6 +454,9 @@ impl Repo {
         }
         let reference = format!("refs/noah/{name}");
         self.run(&["update-ref", &reference, commit])?;
+        if let Some(joint) = &self.joint {
+            self.keep_parts(joint, &reference, commit)?;
+        }
         Ok(reference)
     }
 
@@ -384,7 +474,10 @@ impl Repo {
             ));
         }
         self.run(&["update-ref", "-d", reference])?;
-        Ok(())
+        match &self.joint {
+            Some(joint) => self.drop_parts(joint, reference),
+            None => Ok(()),
+        }
     }
 
     /// Files that differ between two snapshots.

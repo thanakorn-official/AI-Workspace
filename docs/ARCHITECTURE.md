@@ -9,12 +9,13 @@ and no AI Workspace account, and agents use no API keys.
 
 ```text
 Window: React 19 + TypeScript (src/)
-  │  Tauri commands (typed by src/bindings) and events: noah://engine, noah://run-error, noah://chat
+  │  Tauri commands (typed by src/bindings) and events: noah://engine, noah://run-error, noah://chat, noah://pcs
 App crate: src-tauri/src (commands, dialogs, app state)
   ├─ noah-engine     runs: planning, routing, checks, review, retries, pause, undo, recovery
   │    ├─ noah-providers  starts the CLIs: runner, adapters, prompts, discovery, accounts
-  │    ├─ noah-gitops     checkpoints, snapshots, changes, restore, path scopes
+  │    ├─ noah-gitops     checkpoints, snapshots, changes, restore, path scopes, commits, merging PCs
   │    └─ noah-store      SQLite: runs, tasks, events, agents, workflows, chats, settings, backups
+  ├─ noah-peers      the user's other PCs: finding them, encrypted questions, answers and files
   └─ noah-core       shared types and rules: agents, groups, routing, plans, results, statuses, workflows
 ```
 
@@ -30,8 +31,7 @@ App crate: src-tauri/src (commands, dialogs, app state)
 - **Main Orchestrator.** One planning call per run. It splits the request into tasks, each with a
   complexity (easy, medium, hard), a specialty, allowed paths, acceptance criteria and checks AI Workspace
   can run itself. For hard work it also signs off on the result.
-- **Group rules** (`GroupPolicy`, code, not an extra model call). The user can change them in
-  Settings → Group rules.
+- **Group rules** (`GroupPolicy`, code, not an extra model call).
 
   | Group | Attempts per task | Reviewer | Orchestrator sign-off |
   |---|---|---|---|
@@ -59,6 +59,8 @@ App crate: src-tauri/src (commands, dialogs, app state)
    files, minus what `.gitignore` excludes) as a Git commit object, kept under
    `refs/noah/checkpoints/<run>`. The user's branch, index and stash are not touched. A folder
    that is not in a Git repository gets `git init` first.
+   A folder that holds several projects, each with a Git of its own, gets no Git around them: see
+   [Several projects in one folder](#several-projects-in-one-folder).
 2. **Plan.** The Orchestrator answers with a plan in a fixed JSON schema. The plan is parsed and
    validated: unique ids, known dependencies, no cycles, safe paths, known specialties. It is told
    which specialists can run commands in this run, and marks with `needsCommands` the tasks that
@@ -99,10 +101,41 @@ App crate: src-tauri/src (commands, dialogs, app state)
    another's CLI. Git work on the same folder takes turns. Looking for clashes and copying work into
    the project is one turn, so no task sees another's half-copied work. A task that needs others
    starts once their worktrees are cleared.
+   **The check of the whole.** With "Keep going until it is finished" on in the project setup, the
+   Orchestrator reviews the finished work against the request and the user's "finished when". What it
+   finds missing is planned and done as new tasks, at most twice in one start of a run. If something is
+   still missing after that, the run ends as Failed and says what. A check that could not be made does
+   not undo finished work: the run completes and says so.
 4. **Undo run** restores every file to the checkpoint. The state just before the undo is kept in
    Git, so the undo itself can be reversed. The window stays usable meanwhile. The run cannot be
    started, retried or undone again until the undo is done, and another run of the same project
    waits for it.
+
+### Project setup
+
+Asked before the first run, or before every run, and changed any time with "Project setup". Stored per
+project as the setting `project_setup.<folder>` (`noah-core::setup`):
+- what the project is and when the work is finished, given to the Orchestrator and the agents;
+- which projects in the folder may change, and paths nobody may change. The engine puts back changes
+  there like any other change outside a task's scope;
+- the account that manages the work (plans, signs off, checks the whole) with its model, and the
+  accounts that do the tasks. Tasks are spread over those accounts. When one cannot be used, the work
+  moves to another chosen account and never to one that was not chosen; the backup order only says
+  which of them comes first, and with which model;
+- whether to go on until finished, and whether to ask again before the next run.
+
+A run keeps its own copy of the goal and scope (`runs.<id>.setup`). The accounts are read again on
+Resume and Retry, so a run that ran out of quota can go on with another one.
+
+### Shared notes and Go
+
+- **Shared notes** (`shared_notes`, per project). The plan and every finished task may carry short notes
+  on what the agent learned, each with the files it is about. Later calls get the ones that fit their
+  task, about 6,000 characters at most, and are told to read files only for what the notes do not say.
+  A note is dropped as soon as one of its files changes, by content hash; the newest 80 are kept. The
+  user can read and delete them in Knowledge → Shared notes.
+- **Go** is where the run stands: tasks done, being worked on and next. Every task call gets it, so an
+  agent knows what others are doing, and the window shows it under the run's name.
 
 State changes follow the state machine in `noah-core::status`. A task has one open attempt at a
 time: the engine claims each attempt in `task_attempts`, keyed by run, task and attempt number, so
@@ -124,6 +157,41 @@ the same work never runs twice at once.
 
   Each CLI runs inside a Windows Job Object that is killed when AI Workspace's handle closes, so no CLI
   keeps working after AI Workspace is gone.
+
+## Several projects in one folder
+
+A folder may hold several Git repositories (`noah-gitops::several`). Each one is snapshotted into its
+own object store and the parts are joined into one tree in a bare repository of AI Workspace's own,
+`<data>/snapshots/<folder>.git`. Checkpoints, scope checks, worktrees and Undo then work on the folder
+as a whole. No `git init` is made in such a folder, and the user's repositories get nothing but objects
+and `refs/noah/`. A repository in Git's SHA-256 format cannot be joined.
+
+**Files and Git** (`noah-gitops::projects`) lists the projects in the folder, what each changed since
+its newest commit, and commits the files the user ticks, in the name and with the line endings of the
+user's own Git settings. It does not push, run hooks or sign. It refuses while a run works, during an
+unfinished merge or rebase, with no branch checked out, or when the files use a filter such as LFS.
+
+## Several PCs
+
+PCs with the same key work on one project together (`noah-peers`, `noah-gitops::exchange`, `pcs.rs`).
+It is off until the user makes or enters a key.
+
+- **Finding each other.** The code that Multi-Desk uses (`multi-desk-share`) finds PCs on the same
+  network on port 45992, or at addresses the user adds for a VPN. Questions go to port 45993.
+- **Pull only.** A PC answers three questions about projects its user shares: which ones, how one stands,
+  and its files. It never writes because of a question. The PC whose files change is the one where the
+  user pressed the button.
+- **What is handed out** is a commit of the working files, uncommitted and new ones included and ignored
+  ones left out, that follows on from the state handed out or taken over before (`refs/noah/shared`).
+  Git can then tell what each PC changed since they last agreed.
+- **Taking over** merges file by file, and text line by line. When both PCs changed the same lines,
+  nothing at all is written until the user picks whose version those files get. The branch goes forward
+  only when both PCs are on the same branch and it needs no merge; otherwise the files come and the
+  window says that the histories went apart. A pull can be undone, files and branch.
+- **What comes along:** project memory (both versions when both changed), shared notes, and the project
+  setup as a suggestion, without its accounts.
+- A run cannot start while a pull works, nor a pull while a run works on either PC. The window shows
+  what the agents on the other PC are doing. It does not send tasks to another PC.
 
 ## Workflows
 
@@ -194,7 +262,7 @@ call counts as a failed attempt.
 
 ## Accounts and the backup order
 
-- **Accounts.** Settings → CLIs lists each CLI's accounts. The first is the user's normal login.
+- **Accounts.** The AI accounts page lists each CLI's accounts. The first is the user's normal login.
   Each added account is a folder under `<data>/accounts/<cli>/<id>`. AI Workspace points the CLI at the
   active one through the CLI's own variable: `CLAUDE_CONFIG_DIR` for Claude Code, `CODEX_HOME`
   for Codex, and the profile folders plus file token storage for Antigravity. The engine, Instant
@@ -212,10 +280,11 @@ call counts as a failed attempt.
   - every move is an `agent.switched` event in the run's history;
   - other errors, such as a CLI that fails or answers in the wrong format, do not move work.
   Instant Chat moves the same way, and the answer records which CLI wrote it.
+- **Accounts chosen for a project** come first: see [Project setup](#project-setup).
 
 ## Project memory
 
-Workspace → Memory holds notes for the project (up to 20,000 characters), stored in the
+Knowledge → Memory holds notes for the project (up to 20,000 characters), stored in the
 `project_memory` table; NOAH 1's memory is imported there. A run reads them when it starts, and
 every call of an agent with "Use project memory" on gets them as `projectMemory` in its data,
 which the prompt labels untrusted like the rest of the project.

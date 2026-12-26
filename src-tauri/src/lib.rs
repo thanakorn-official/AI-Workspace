@@ -6,9 +6,12 @@ mod accounts;
 mod agents;
 mod chat;
 mod data;
+mod pcs;
 mod programs;
+mod projects;
 mod providers;
 mod runs;
+mod setup;
 mod tokens;
 mod updates;
 mod workflows;
@@ -21,9 +24,11 @@ use noah_gitops::Git;
 use noah_kit::selfupdate::{self, SelfUpdate};
 use noah_store::{ImportReport, LegacySources, ProjectRow, Store, import_legacy};
 use serde::Serialize;
+use std::net::SocketAddrV4;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
-use tauri::{Emitter, Manager, WindowEvent};
+use std::time::{Duration, Instant};
+use tauri::{Emitter, Manager, WebviewWindowBuilder, WindowEvent};
 use ts_rs::TS;
 
 /// The event the window listens to for live engine updates.
@@ -32,6 +37,8 @@ pub const ENGINE_EVENT: &str = "noah://engine";
 const DATA_DIR_VAR: &str = "NOAH_DATA_DIR";
 /// Gives the CLIs another home folder (used by the end-to-end test).
 const CLI_HOME_VAR: &str = "NOAH_CLI_HOME";
+/// Lets two windows on one PC stand in for two PCs (used by the end-to-end test of My PCs).
+const PCS_AT_VAR: &str = "NOAH_PCS_AT";
 /// Sent when a run stops with an error before it could record one itself.
 pub const RUN_ERROR_EVENT: &str = "noah://run-error";
 
@@ -41,7 +48,9 @@ struct AppState {
     store: Arc<Mutex<Store>>,
     data_dir: PathBuf,
     legacy: LegacySources,
-    /// `Err` holds why runs cannot start, such as Git not being installed.
+    /// `Err` holds why Git cannot be used, such as not being installed.
+    git: Result<Arc<Git>, String>,
+    /// `Err` holds why runs cannot start: the same reason.
     engine: Result<Arc<NoahEngine>, String>,
     /// The environment NOAH started with; each CLI gets an allowlisted part of it.
     source_env: Vec<(String, String)>,
@@ -49,6 +58,8 @@ struct AppState {
     accounts: AccountHomes,
     chat: chat::ChatState,
     data: data::DataState,
+    /// The connection to the user's other PCs.
+    pcs: pcs::PcsState,
     /// Held while the CLIs' logs are read, so it happens once at a time.
     reading_tokens: Mutex<()>,
 }
@@ -208,6 +219,30 @@ fn test_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Where a window that stands in for a PC listens, such as 127.0.0.2:5000. Only an address that
+/// nothing outside this PC can reach counts.
+fn test_address() -> Option<SocketAddrV4> {
+    test_dir()?;
+    let at: SocketAddrV4 = std::env::var(PCS_AT_VAR).ok()?.parse().ok()?;
+    at.ip().is_loopback().then_some(at)
+}
+
+/// Opens the window. AI Workspace that starts right after it was stopped can find the old window's
+/// WebView2 still closing, which refuses a new one ("The requested resource is in use"), so a
+/// refusal is tried again for a while before it counts.
+fn open_window(app: &tauri::App) -> tauri::Result<()> {
+    let until = Instant::now() + Duration::from_secs(15);
+    for config in &app.config().app.windows {
+        while let Err(error) = WebviewWindowBuilder::from_config(app.handle(), config)?.build() {
+            if Instant::now() > until {
+                return Err(error);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    Ok(())
+}
+
 pub fn run() {
     let mut builder = tauri::Builder::default();
     // Opening AI Workspace again shows the open window. A second one on the same data would take the
@@ -224,6 +259,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(SelfUpdate::default())
         .setup(|app| {
+            open_window(app)?;
             // NOAH_DATA_DIR keeps everything in one folder instead, NOAH 1.x data included; the
             // end-to-end test uses it so it never reads or changes the user's real data.
             let (data_dir, legacy_dir) = match test_dir() {
@@ -261,22 +297,25 @@ pub fn run() {
                 .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
                 .map(|(_, value)| value.clone());
             let handle = app.handle().clone();
-            let engine = Git::find(path_var.as_deref())
+            let git = Git::find(path_var.as_deref())
+                .map(|git| Arc::new(git.with_stores(data_dir.join("snapshots"))))
+                .map_err(|error| {
+                    format!(
+                        "Runs need Git, and AI Workspace could not use it: {error}. Install Git for Windows and restart AI Workspace."
+                    )
+                });
+            let engine = git
+                .clone()
                 .map(|git| {
                     Arc::new(Engine::new(
                         store.clone(),
-                        Arc::new(git),
+                        git,
                         CliCaller::with_account_homes(source_env.clone(), accounts.clone()),
                         Arc::new(move |event: &EngineEvent| {
                             let _ = handle.emit(ENGINE_EVENT, event);
                         }),
                     )
                     .with_worktrees(data_dir.join("worktrees")))
-                })
-                .map_err(|error| {
-                    format!(
-                        "Runs need Git, and AI Workspace could not use it: {error}. Install Git for Windows and restart AI Workspace."
-                    )
                 });
             if let Ok(engine) = &engine {
                 // Runs NOAH was closed during go back to Paused, their half-done task undone.
@@ -286,8 +325,10 @@ pub fn run() {
             }
             app.manage(AppState {
                 store,
+                pcs: pcs::PcsState::load(&data_dir),
                 data_dir,
                 legacy,
+                git,
                 engine,
                 chat: chat::ChatState::new(source_env.clone(), accounts.clone()),
                 accounts,
@@ -295,6 +336,9 @@ pub fn run() {
                 reading_tokens: Mutex::default(),
                 source_env,
             });
+            // On a thread of its own: the window does not wait for the network.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || pcs::connect(&handle));
             if test_dir().is_none() {
                 selfupdate::watch(app.handle(), updates::automatic);
             }
@@ -320,6 +364,28 @@ pub fn run() {
             runs::rename_project,
             runs::trash_project,
             runs::reveal_project,
+            projects::list_folder_projects,
+            projects::project_file_change,
+            projects::commit_project,
+            projects::start_project_git,
+            setup::project_setup,
+            setup::save_project_setup,
+            setup::account_choices,
+            pcs::pcs,
+            pcs::connect_pcs,
+            pcs::new_pcs_key,
+            pcs::enter_pcs_key,
+            pcs::use_multi_desk_key,
+            pcs::show_pcs_key,
+            pcs::save_pc_addresses,
+            pcs::far_projects,
+            pcs::share_project,
+            pcs::shared_projects,
+            pcs::project_sharing,
+            pcs::pull_project,
+            pcs::take_project,
+            pcs::join_project,
+            pcs::undo_pull,
             runs::list_runs,
             runs::run_detail,
             runs::start_run,
@@ -359,6 +425,8 @@ pub fn run() {
             agents::delete_team,
             runs::get_project_memory,
             runs::save_project_memory,
+            runs::shared_notes,
+            runs::delete_shared_notes,
             accounts::list_accounts,
             accounts::add_account,
             accounts::select_account,

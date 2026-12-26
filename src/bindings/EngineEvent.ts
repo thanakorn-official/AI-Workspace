@@ -9,4 +9,8 @@ import type { TaskStatus } from "./TaskStatus";
  * What the engine reports while it works. The UI shows these live; all but text streaming are
  * also saved as the run's history.
  */
-export type EngineEvent = { "type": "run_status", session_id: string, status: SessionStatus, detail: string, } | { "type": "task_status", session_id: string, task_id: string, status: TaskStatus, agent_id: string | null, detail: string, } | { "type": "agent", session_id: string, task_id: string | null, agent_id: string, event: ProviderEvent, } | { "type": "files_restored", session_id: string, task_id: string | null, paths: Array<string>, reason: string, } | { "type": "plan", session_id: string, plan: PlanResult, } | { "type": "switched", session_id: string, task_id: string | null, from: ProviderId, to: ProviderId, reason: string, };
+export type EngineEvent = { "type": "run_status", session_id: string, status: SessionStatus, detail: string, } | { "type": "task_status", session_id: string, task_id: string, status: TaskStatus, agent_id: string | null, detail: string, } | { "type": "agent", session_id: string, task_id: string | null, agent_id: string, event: ProviderEvent, } | { "type": "files_restored", session_id: string, task_id: string | null, paths: Array<string>, reason: string, } | { "type": "plan", session_id: string, plan: PlanResult, } | { "type": "switched", session_id: string, task_id: string | null, from: ProviderId, to: ProviderId, reason: string, 
+/**
+ * The names of the accounts, in a run whose accounts the user chose.
+ */
+from_account: string | null, to_account: string | null, } | { "type": "account", session_id: string, task_id: string | null, agent_id: string, provider: ProviderId, account: string, };

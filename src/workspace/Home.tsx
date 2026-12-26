@@ -4,9 +4,10 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEven
 import type { ProjectRow } from "../bindings/ProjectRow";
 import { t } from "../i18n";
 import { notify, openProject, pickProject, removeProjects, renameProject, revealProject, trashProject, useStore, NONE } from "../state/store";
-import { Confirm, EmptyState, formatTime } from "../ui/common";
+import { Confirm, formatTime } from "../ui/common";
 import { useDragPick } from "../ui/useDragPick";
 import { Select } from "../ui/Select";
+import { Start } from "./Start";
 
 export function folderName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
@@ -24,6 +25,8 @@ export function Home() {
   const projects = useStore((state) => state.overview?.projects ?? NONE);
   const current = useStore((state) => state.project);
   const engineProblem = useStore((state) => state.overview?.engineProblem ?? null);
+  // Anything that ever ran here means the user knows the way.
+  const runs = useStore((state) => state.overview?.sessionCount ?? 0);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("recent");
   const [askRemove, setAskRemove] = useState(false);
@@ -112,27 +115,24 @@ export function Home() {
   if (projects.length === 0) {
     return (
       <div className="workspace-empty">
-        <EmptyState
-          title={t("workspace.emptyTitle")}
-          body={t("workspace.emptyBody")}
-          action={<button type="button" className="button-primary" onClick={() => void pickProject()}><FolderPlus size={16} aria-hidden="true" />{t("workspace.chooseFolder")}</button>}
-        />
+        <Start projects={projects} runs={runs} />
       </div>
     );
   }
   return (
     <div className="home" data-dragging={box !== null || undefined}>
+      {runs === 0 && <Start projects={projects} runs={runs} />}
       <header className="page-head">
         <div>
           <h1>{t("home.title")}</h1>
           <p className="hint">{t("home.intro")}</p>
         </div>
         <div className="page-actions">
-          <button type="button" className="button-primary" onClick={() => void pickProject()}><FolderPlus size={15} aria-hidden="true" />{t("workspace.addFolder")}</button>
+          {runs > 0 && <button type="button" className="button-primary" onClick={() => void pickProject()}><FolderPlus size={15} aria-hidden="true" />{t("workspace.addFolder")}</button>}
         </div>
       </header>
       {engineProblem && <p className="inline-alert" data-tone="danger">{engineProblem}</p>}
-      <div className="agent-toolbar" role="search">
+      {projects.length > 1 && <div className="agent-toolbar" role="search">
         <div className="toolbar-row">
           <label className="search-box">
             <Search size={15} aria-hidden="true" />
@@ -154,8 +154,8 @@ export function Home() {
             </Select>
           </label>
         </div>
-      </div>
-      <p className="hint">{t("home.pickHint")}</p>
+      </div>}
+      {projects.length > 1 && <p className="hint">{t("home.pickHint")}</p>}
       <div className="agent-zone" ref={zone} onPointerDown={startDrag} onMouseDown={keepTextUnselected}>
         <ul className="project-cards" data-view={view}>
           {shown.map((project) => {

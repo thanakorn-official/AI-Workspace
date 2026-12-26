@@ -1,0 +1,22 @@
+[package]
+name = "noah-peers"
+description = "Links the user's PCs that have the same key, so they can bring a project up to date from each other"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Multi-Desk's key and the way its PCs find each other; one key serves both programs.
+multi-desk-share = { git = "https://github.com/thanakorn-official/Multi-Desk", rev = "c505c1167712b39eb9315d2579fac08705b6f6f9" }
+noah-gitops.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-blake2", "use-chacha20poly1305", "use-curve25519", "use-getrandom"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

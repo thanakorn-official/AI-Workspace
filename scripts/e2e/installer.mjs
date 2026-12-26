@@ -89,7 +89,7 @@ try {
   }
   check("installed NOAH opened its window", open);
   const page = await connect(PORT);
-  check("pages are drawn", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000));
+  check("pages are drawn", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000));
   const overview = await page.invoke("app_overview");
   check("it is this version", overview.version === VERSION, overview.version);
   check("it uses the temporary data folder", overview.dataDir.toLowerCase().startsWith(temp.toLowerCase()), overview.dataDir);

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use ts_rs::TS;
 
 use crate::agents::{AgentGroup, is_safe_scope};
+use crate::shared::NoteDraft;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -100,6 +101,9 @@ pub struct PlannedTask {
 pub struct PlanResult {
     pub goal: String,
     pub tasks: Vec<PlannedTask>,
+    /// What the Orchestrator learned about the project, for the agents. Absent in older plans.
+    #[serde(default)]
+    pub notes: Vec<NoteDraft>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -108,6 +112,9 @@ pub struct PlanResult {
 pub struct WorkerResult {
     /// What the agent did. The files it changed are read from Git, not from this text.
     pub summary: String,
+    /// What it learned about the project, for the agents after it.
+    #[serde(default)]
+    pub notes: Vec<NoteDraft>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -334,9 +341,13 @@ pub fn output_schema(kind: InvocationKind) -> Value {
     let nullable = json!({ "anyOf": [{ "type": "string" }, { "type": "null" }] });
     let strings = json!({ "type": "array", "items": { "type": "string" } });
     let some_strings = json!({ "type": "array", "items": { "type": "string" }, "minItems": 1 });
+    let notes =
+        json!({ "type": "array", "items": strict(json!({ "text": string, "files": strings })) });
     match kind {
         InvocationKind::Chat => strict(json!({ "reply": string, "suggestedTask": nullable })),
-        InvocationKind::Execute | InvocationKind::Report => strict(json!({ "summary": string })),
+        InvocationKind::Execute | InvocationKind::Report => {
+            strict(json!({ "summary": string, "notes": notes }))
+        }
         InvocationKind::Review => strict(json!({
             "verdict": { "type": "string", "enum": ["PASS", "FAIL"] },
             "summary": string,
@@ -372,7 +383,7 @@ pub fn output_schema(kind: InvocationKind) -> Value {
                 "verification": { "type": "array", "items": check },
             }));
             strict(
-                json!({ "goal": string, "tasks": { "type": "array", "items": task, "minItems": 1 } }),
+                json!({ "goal": string, "tasks": { "type": "array", "items": task, "minItems": 1 }, "notes": notes }),
             )
         }
     }
@@ -385,6 +396,7 @@ mod tests {
     fn plan_value() -> Value {
         json!({
             "goal": "Add a footer",
+            "notes": [{ "text": "Pages share site/base.html.", "files": ["site/base.html"] }],
             "tasks": [{
                 "id": "t1", "title": "Footer", "description": "Add footer.html",
                 "specialty": "frontend", "complexity": "easy", "team": null, "needsCommands": false, "priority": "normal",
@@ -486,7 +498,11 @@ mod tests {
         );
         assert_eq!(
             required(&output_schema(InvocationKind::Execute)),
-            vec!["summary".to_string()]
+            vec!["notes".to_string(), "summary".to_string()]
+        );
+        assert_eq!(
+            required(&schema["properties"]["notes"]["items"]),
+            keys(&plan["notes"][0])
         );
     }
 }

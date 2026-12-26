@@ -62,6 +62,8 @@ pre,
 code,
 time {
   font-family: var(--font-mono);
+  /* "-<" and "++" stay what they are, also in a diff. */
+  font-variant-ligatures: none;
 }
 
 .path {
@@ -302,7 +304,7 @@ select:disabled {
   border-radius: var(--r-md);
 }
 
-.segmented button[aria-pressed="true"] {
+.segmented button:is([aria-pressed="true"], [aria-selected="true"]) {
   background: var(--panel);
   border-color: var(--line-strong);
   box-shadow: var(--shadow-low);
@@ -747,6 +749,19 @@ select:disabled {
   .command-options .hint {
     display: none;
   }
+
+  .command-options .hint + .button-primary {
+    margin-left: auto;
+  }
+}
+
+.command-more {
+  min-height: 30px;
+  padding: 3px 10px 3px 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  background: transparent;
+  border-color: transparent;
 }
 
 /* Commands are allowed, but nobody on this run could use them. */
@@ -809,16 +824,23 @@ select:disabled {
   max-width: 260px;
 }
 
-.run-bar {
+.run-head {
   grid-area: runbar;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.run-head:empty {
+  display: none;
+}
+
+.run-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
   padding: 9px 18px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
 }
 
 .run-title {
@@ -851,6 +873,242 @@ select:disabled {
   display: grid;
   height: 100%;
   place-items: center;
+  overflow: auto;
+}
+
+/* The three first steps: stones on one path, the next one lit. */
+.start {
+  width: min(980px, 100%);
+  padding: var(--space-5) 28px;
+}
+
+.home .start {
+  width: auto;
+  max-width: 980px;
+  padding: 0 0 var(--space-6);
+}
+
+.start > header {
+  display: flex;
+  align-items: end;
+  gap: var(--space-4);
+  padding-left: var(--space-3);
+}
+
+.start > header > div {
+  padding-bottom: var(--space-4);
+}
+
+.start h1 {
+  font-size: 28px;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.start > header p {
+  max-width: 62ch;
+  margin-top: 6px;
+  font-size: var(--fs-md);
+  color: var(--text-2);
+}
+
+.start > ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start > ol > li {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  justify-items: start;
+  gap: var(--space-2);
+  min-height: 236px;
+  padding: 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px 18px 8px 8px;
+  border-bottom: 6px solid var(--stone-light);
+}
+
+.start > ol > li[data-state="now"] {
+  border-bottom-color: var(--accent);
+}
+
+.start > ol > li[data-state="done"] {
+  border-bottom-color: var(--success);
+}
+
+.start-number {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  margin-bottom: var(--space-2);
+  place-items: center;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-2);
+  background: var(--hover);
+  border-radius: 50%;
+}
+
+[data-state="now"] > .start-number {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+[data-state="done"] > .start-number {
+  color: var(--success);
+  background: var(--success-bg);
+}
+
+.start h2 {
+  font-size: 17px;
+}
+
+.start li p {
+  color: var(--text-2);
+}
+
+.start li button {
+  min-height: var(--h-lg);
+  margin-top: var(--space-3);
+}
+
+.start-accounts {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  color: var(--text-2);
+  list-style: none;
+}
+
+.start-accounts li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.start-safe {
+  max-width: 80ch;
+  margin-top: var(--space-4);
+  padding-left: var(--space-3);
+  color: var(--text-2);
+}
+
+/* Before a project's first run the box for the task is the page: the question above it, examples below. */
+.workspace[data-first] {
+  grid-template-areas:
+    "projectbar"
+    "tabs"
+    "question"
+    "command"
+    "help";
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
+}
+
+.workspace[data-first] :is(.run-head, .main-panel, .project-views) {
+  display: none;
+}
+
+.workspace[data-first] .command-bar {
+  width: min(860px, 100%);
+  padding: 0 28px;
+  margin: 0 auto;
+  background: transparent;
+  border-top: 0;
+}
+
+.workspace[data-first] .command-input textarea {
+  min-height: 104px;
+  font-size: var(--fs-lg);
+}
+
+.first-question,
+.first-help {
+  width: min(860px, 100%);
+  padding: 0 28px;
+  margin: 0 auto;
+}
+
+.first-question {
+  grid-area: question;
+  display: flex;
+  align-items: end;
+  gap: var(--space-4);
+  padding-top: clamp(var(--space-3), 5vh, 56px);
+}
+
+.first-question > div {
+  min-width: 0;
+  padding-bottom: var(--space-3);
+}
+
+.first-question h2 {
+  font-size: 24px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.first-question p {
+  font-size: var(--fs-md);
+  color: var(--text-2);
+}
+
+.first-help {
+  grid-area: help;
+  padding-top: var(--space-4);
+  padding-bottom: var(--space-5);
+  overflow: auto;
+}
+
+.first-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-6);
+  padding: 0;
+  list-style: none;
+}
+
+.first-examples button {
+  font-weight: 480;
+  text-align: left;
+  white-space: normal;
+}
+
+.first-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-5);
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.first-steps li {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.first-steps b {
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  background: var(--hover);
+  border-radius: 50%;
+}
+
+.first-steps p {
+  color: var(--text-2);
 }
 
 /* Home: the projects as cards. */
@@ -1310,18 +1568,45 @@ select:disabled {
   background: var(--panel);
 }
 
-/* Under the project's name. In a narrow window the strip scrolls sideways instead of wrapping. */
+/* Under the project's name: the four subjects, and the open one's views at the far end. */
 .project-tabs {
   grid-area: tabs;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
   min-width: 0;
-  padding: 0 8px;
+  padding: 0 18px 0 8px;
   overflow: auto hidden;
   background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.project-tabs .tabs {
+  flex: none;
+  margin-bottom: -1px;
+  padding: 0;
+  border-bottom: 0;
 }
 
 .project-tabs button {
   flex: none;
   white-space: nowrap;
+}
+
+.project-views {
+  flex: none;
+  padding: 2px;
+}
+
+.project-views[hidden] {
+  display: none;
+}
+
+.project-views button {
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: var(--fs-sm);
 }
 
 .main-tab {
@@ -1351,7 +1636,7 @@ select:disabled {
   border-radius: 0;
 }
 
-.tabs button[aria-selected="true"] {
+.tabs button:is([aria-selected="true"], [aria-current="true"]) {
   color: var(--text);
   border-bottom-color: var(--text);
 }
@@ -2197,6 +2482,10 @@ tbody th {
 @media (max-width: 1180px) {
   .command-options .hint {
     display: none;
+  }
+
+  .command-options .hint + .button-primary {
+    margin-left: auto;
   }
 
   .settings-page {
@@ -3303,7 +3592,7 @@ tbody th {
   border-radius: var(--r-full);
 }
 
-.segmented button[aria-pressed="true"] {
+.segmented button:is([aria-pressed="true"], [aria-selected="true"]) {
   color: var(--accent-text, var(--text));
   font-weight: 600;
   background: var(--accent-soft);
@@ -3970,7 +4259,7 @@ button {
 
   .rail button[aria-current="page"],
   .tabs button[aria-selected="true"],
-  .segmented button[aria-pressed="true"] {
+  .segmented button:is([aria-pressed="true"], [aria-selected="true"]) {
     border-color: Highlight;
   }
 
@@ -4025,7 +4314,6 @@ button {
 .progress-attempts summary { cursor: pointer; font-size: var(--fs-xs); }
 .progress-attempts ol { margin: var(--space-2) 0 0; padding-left: var(--space-4); display: grid; gap: var(--space-2); }
 .progress-attempts p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.run-tally { font-size: var(--fs-xs); color: var(--text-3); }
 .run-why { flex-basis: 100%; order: 3; margin: 0; padding: var(--space-2) var(--space-3); border-left: 3px solid var(--danger); font-size: var(--fs-sm); overflow-wrap: anywhere; max-height: 5em; overflow: auto; }
 
 /* Team picker in the command bar: opens upwards because the bar sits at the bottom. */
@@ -4136,9 +4424,6 @@ button {
   max-width: min(92%, 920px);
 }
 
-.run-tally {
-  white-space: nowrap;
-}
 
 /* Project cards: the actions have a place of their own, so they never cover the name or the path.
    In the grid that is the bottom right, beside the date; in the list, the end of the row. */
@@ -4433,3 +4718,720 @@ button {
 .tokens-page summary { cursor: pointer; color: var(--text-2); }
 .tokens-page details .token-table { max-height: 320px; margin-top: 8px; overflow: auto; }
 .token-about { display: grid; gap: 4px; max-width: 75ch; padding-top: 14px; border-top: 1px solid var(--line); }
+
+/* ----- Go: where the open run stands, in one line under its name. */
+.go-strip {
+  justify-content: flex-start;
+  gap: var(--space-4);
+  width: 100%;
+  min-height: 34px;
+  padding: 0 18px 6px;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  font-weight: 480;
+  color: var(--text-2);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+/* Plan, do, check: where the run is. */
+.go-flow {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.go-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.go-step[data-state="now"],
+.go-step[data-state="stopped"],
+.go-step[data-state="failed"] {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.go-dot {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--text-2);
+  background: var(--hover);
+  border-radius: 50%;
+}
+
+[data-state="now"] > .go-dot {
+  color: var(--panel);
+  background: var(--ink);
+}
+
+[data-state="done"] > .go-dot {
+  color: var(--success);
+  background: var(--success-bg);
+}
+
+[data-state="failed"] > .go-dot {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.go-name {
+  flex: none;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.go-bar {
+  flex: none;
+  width: 72px;
+  height: 6px;
+  overflow: hidden;
+  background: var(--line);
+  border-radius: var(--r-full);
+}
+
+.go-bar span {
+  display: block;
+  height: 100%;
+  background: var(--success);
+  transition: width var(--dur-base) var(--ease-out);
+}
+
+.go-count[data-tone="danger"] {
+  color: var(--danger);
+}
+
+.go-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.go-part {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 6px;
+  min-width: 0;
+}
+
+.go-part b {
+  flex: none;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.go-titles {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.go-accounts {
+  margin-left: auto;
+}
+
+/* ----- the project among the user's PCs */
+.sync-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.sync-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.sync-note[data-tone="success"] svg {
+  color: var(--success);
+}
+
+.sync-note[data-tone="danger"] svg {
+  color: var(--danger);
+}
+
+.clash-files {
+  max-height: 220px;
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--sunken);
+  border-radius: var(--r-md);
+}
+
+/* ----- My PCs: one column of lists, no boxes in boxes. */
+.pcs-page,
+.accounts-page {
+  overflow: auto;
+}
+
+.accounts-page {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  padding: 24px 28px 48px;
+}
+
+.accounts-page > .page-head {
+  padding: 0;
+}
+
+.pcs-page {
+  padding: 24px 28px 48px;
+}
+
+.pcs-page > .page-head {
+  max-width: 860px;
+  padding: 0;
+}
+
+.pcs-section {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 860px;
+  padding: var(--space-5) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.pcs-section:last-child {
+  border-bottom: 0;
+}
+
+.pcs-section .section-head h2 {
+  font-size: var(--fs-md);
+}
+
+.pcs-section .section-head > div:first-child {
+  flex: 1 1 320px;
+}
+
+.pcs-key {
+  align-self: center;
+  max-width: 100%;
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+  user-select: all;
+  background: var(--sunken);
+  border-radius: var(--r-md);
+}
+
+.key-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.key-ways form,
+.pcs-addresses form {
+  display: flex;
+  flex: 1 1 320px;
+  gap: var(--space-2);
+  max-width: 460px;
+}
+
+.pcs-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: 6px 0;
+}
+
+.pcs-list li + li {
+  border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+
+.pcs-list li > .check {
+  color: var(--text);
+}
+
+.pcs-list li > .path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pcs-project {
+  display: grid;
+  flex: 1;
+  justify-items: start;
+  min-width: 0;
+}
+
+.pcs-addresses summary {
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.pcs-addresses > :not(summary) {
+  margin-top: var(--space-2);
+}
+
+.pcs-addresses ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.pcs-addresses .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ----- project setup */
+.dialog[data-wide] {
+  width: min(940px, 94vw);
+  max-height: 90vh;
+}
+
+.dialog[data-wide][open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.dialog[data-wide] .dialog-body {
+  margin-right: -22px;
+  padding-right: 22px;
+  overflow: auto;
+}
+
+/* One question at a time; the size stays while the steps change. */
+.dialog[data-wide]:has(.setup-steps) {
+  width: min(680px, 94vw);
+  height: min(620px, 90vh);
+}
+
+.setup-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-4) 0 var(--space-5);
+}
+
+.setup-steps button {
+  justify-content: flex-start;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 0 var(--space-1) var(--space-2);
+  font-weight: 560;
+  color: var(--text-2);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid var(--line);
+  border-radius: 0;
+}
+
+.setup-steps button:hover:not(:disabled) {
+  color: var(--text);
+  background: transparent;
+  border-color: var(--line-strong);
+}
+
+.setup-steps button[data-done] {
+  border-bottom-color: var(--success);
+}
+
+.setup-steps button[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--ink);
+}
+
+.setup-steps b {
+  display: grid;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  background: var(--hover);
+  border-radius: 50%;
+}
+
+.setup-steps [aria-selected="true"] b {
+  color: var(--panel);
+  background: var(--ink);
+}
+
+.setup-steps [data-done] b {
+  color: var(--success);
+  background: var(--success-bg);
+}
+
+.setup-form section {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.setup-form section[hidden] {
+  display: none;
+}
+
+.setup-nobody {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4);
+  color: var(--text);
+  background: var(--warning-bg);
+  border-radius: var(--r-md);
+}
+
+.dialog-actions .setup-once {
+  margin-right: auto;
+  color: var(--text);
+}
+
+.setup-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.setup-form .check {
+  align-items: flex-start;
+  color: var(--text);
+}
+
+.setup-form .check input {
+  flex: none;
+  margin-top: 2px;
+}
+
+.setup-form .check .hint {
+  color: var(--text-2);
+}
+
+.setup-manager {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--space-3);
+}
+
+.setup-projects,
+.setup-helpers {
+  display: grid;
+  gap: 8px 16px;
+  min-width: 0;
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 0;
+}
+
+.setup-projects {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+
+.setup-projects legend,
+.setup-helpers legend {
+  padding: 0 0 8px;
+  color: var(--text);
+}
+
+.setup-projects .check span {
+  overflow-wrap: anywhere;
+}
+
+/* ----- Git: the folder's projects on the left, the chosen one on the right. */
+.git-panel {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  height: 100%;
+}
+
+.git-panel[data-single] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.git-projects {
+  min-height: 0;
+  padding: var(--space-3) var(--space-2);
+  overflow: auto;
+  border-right: 1px solid var(--line);
+}
+
+.git-projects h2 {
+  padding: 0 var(--space-2) var(--space-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.git-projects button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  justify-content: start;
+  gap: 0 8px;
+  width: 100%;
+  padding: 6px var(--space-2);
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+}
+
+.git-projects button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.git-projects button[aria-current] {
+  font-weight: 620;
+  background: var(--hover);
+}
+
+.git-projects button svg {
+  color: var(--text-3);
+}
+
+.git-projects button .hint {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  font-weight: 450;
+  text-overflow: ellipsis;
+}
+
+.git-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.git-count {
+  min-width: 20px;
+  padding: 0 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-align: center;
+  color: var(--warning);
+  background: var(--warning-bg);
+  border-radius: var(--r-full);
+}
+
+.git-count[data-tone="danger"] {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.git-project {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-4) 18px;
+}
+
+.git-project h2 {
+  align-self: center;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-md);
+}
+
+.git-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-4);
+}
+
+.git-facts .hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.git-start {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+}
+
+.git-work {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  min-height: 0;
+}
+
+.git-work[data-open] {
+  grid-template-columns: minmax(200px, 2fr) minmax(0, 3fr);
+}
+
+.git-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.git-files > .check {
+  padding: 0 8px;
+}
+
+.git-files ul {
+  min-height: 0;
+  overflow: auto;
+}
+
+.git-files li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 2px 8px;
+  border-radius: var(--r-md);
+}
+
+.git-files li:hover,
+.git-files li[data-open] {
+  background: var(--hover);
+}
+
+.git-files li .link {
+  display: block;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  font-weight: 450;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-kind {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.git-kind[data-kind="added"] {
+  color: var(--success);
+}
+
+.git-kind[data-kind="deleted"] {
+  color: var(--danger);
+}
+
+.git-change {
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  background: var(--sunken);
+  border-radius: var(--r-md);
+}
+
+.git-change [data-sign="add"] {
+  color: var(--success);
+}
+
+.git-change [data-sign="remove"] {
+  color: var(--danger);
+}
+
+.git-change [data-sign="place"] {
+  color: var(--text-3);
+}
+
+.git-commit {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.git-commit .form-actions {
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* ----- shared notes */
+.shared-notes {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  height: 100%;
+  padding: 18px 18px 28px;
+  overflow: auto;
+}
+
+.shared-notes h2 {
+  font-size: var(--fs-md);
+}
+
+.shared-notes ul {
+  max-width: 860px;
+}
+
+.shared-notes li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.shared-notes li p {
+  overflow-wrap: anywhere;
+}
+
+.shared-notes li .hint {
+  grid-column: 1;
+}
+
+.note-file {
+  margin-left: var(--space-2);
+}
+
+/* The project's path gives way first, then the names of the accounts. */
+@media (max-width: 1180px) {
+  .project-bar .path,
+  .go-accounts {
+    display: none;
+  }
+
+  .project-bar h1 {
+    margin-right: auto;
+  }
+
+  .git-panel {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+}
+
+/* ----- About: this window draws the shared component in its own sizes. */
+.ui-about { display: grid; gap: var(--space-4); max-width: 80ch; min-width: 0; }
+.ui-about > header { display: flex; align-items: center; gap: var(--space-4); }
+.ui-about h2 { font-size: var(--fs-xl); }
+.ui-about > header p,
+.ui-about > p { color: var(--text-2); text-wrap: pretty; user-select: text; }
+.ui-about strong { color: var(--text); }
+.ui-about details { min-width: 0; padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.ui-about summary { font-weight: 560; cursor: pointer; }
+.ui-about pre { max-height: 320px; margin: var(--space-3) 0 0; padding: var(--space-3) var(--space-4); overflow: auto; font: var(--fs-base)/1.6 var(--font-sans); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; background: var(--field); border: 1px solid var(--line); border-radius: var(--r-md); }
+
+.ui-moai,
+.ui-mark { display: block; flex: none; user-select: none; }
+.ui-moai img { display: block; width: 100%; height: 100%; }

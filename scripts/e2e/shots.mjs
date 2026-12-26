@@ -8,7 +8,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { built } from "./built.mjs";
-import { connect } from "./cdp.mjs";
+import { connect, openTab } from "./cdp.mjs";
 
 const APP = process.env.NOAH_E2E_APP ?? built("release", "noah.exe");
 const PORT = 9337;
@@ -49,7 +49,7 @@ try {
     }
   }
   const page = await connect(PORT);
-  await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000);
+  await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000);
   // A big roster, like an imported CSV: long names must not make any page wider than the window.
   if (process.env.NOAH_SHOTS_MANY) {
     const all = await page.invoke("list_agents", {});
@@ -65,9 +65,9 @@ try {
   const tab = (name) => page.click(`[...document.querySelectorAll("[role=tab], .settings-nav button")].find((b) => b.textContent.trim() === ${JSON.stringify(name)})`);
 
   for (const theme of (process.env.NOAH_SHOTS_THEMES ?? "light,dark").split(",")) {
-    await page.ev(`localStorage.setItem("noah.language", ${JSON.stringify(language)}); localStorage.setItem("noah.theme", ${JSON.stringify(theme)}); location.reload(); 1`);
+    await page.ev(`localStorage.setItem("noah.language", ${JSON.stringify(language)}); localStorage.setItem("noah.theme", ${JSON.stringify(theme)}); localStorage.setItem("noah.runOptions", "open"); location.reload(); 1`);
     await page.sleep(800);
-    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000);
+    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000);
     for (const [width, height] of (process.env.NOAH_SHOTS_WIDTHS ?? "620,900,1280,1920").split(",").map((w) => [Number(w), 800])) {
       await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       const shot = async (name) => {
@@ -78,22 +78,24 @@ try {
       await page.click(`document.querySelector(".project-bar .back")`).catch(() => {});
       await shot("home");
       await page.click(`document.querySelector(".project-card")`).catch(() => {});
-      await page.click(`document.querySelector("#tab-runs")`).catch(() => {});
+      await openTab(page, "runs").catch(() => {});
       await shot("runs");
       await page.click(`document.querySelectorAll(".runs li button")[0]`).catch(() => {});
       await shot("workspace");
       await page.click(`document.querySelector(".node-task .node-main")`).catch(() => {});
       await shot("details");
-      await page.click(`document.querySelector("#tab-tree")`).catch(() => {});
+      await openTab(page, "tree").catch(() => {});
       await page.click(`document.querySelector(".team-picker-button")`).catch(() => {});
       await shot("team-picker");
       await page.click(`document.querySelector(".team-picker-button")`).catch(() => {});
-      await page.click(`document.querySelector("#tab-activity")`).catch(() => {});
+      await openTab(page, "activity").catch(() => {});
       await shot("activity");
-      await page.click(`document.querySelector("#tab-tree")`).catch(() => {});
-      await page.click(`document.querySelector("#tab-memory")`).catch(() => {});
+      await openTab(page, "tree").catch(() => {});
+      await openTab(page, "memory").catch(() => {});
       await shot("memory");
-      await page.click(`document.querySelector("#tab-tree")`).catch(() => {});
+      await page.click(`document.querySelector("#group-files")`).catch(() => {});
+      await shot("git");
+      await openTab(page, "tree").catch(() => {});
       await page.click(`document.querySelector(".rail .logo-button")`).catch(() => {});
       await shot("floating-chat");
       await page.click(`document.querySelector(".rail .logo-button")`).catch(() => {});
@@ -121,10 +123,14 @@ try {
       await rail("agents");
       await rail("workflows");
       await shot("workflows");
+      await rail("pcs");
+      await shot("pcs");
+      await rail("accounts");
+      await page.waitFor(`document.querySelectorAll(".cli-card").length === 3`, 30_000);
+      await shot("accounts");
       await rail("settings");
-      for (const [index, name] of ["clis", "appearance", "updates", "data"].entries()) {
+      for (const [index, name] of ["appearance", "updates", "data", "about"].entries()) {
         await page.click(`document.querySelectorAll(".settings-nav button")[${index}]`).catch(() => {});
-        if (name === "clis") await page.waitFor(`document.querySelectorAll(".cli-card").length === 3`, 30_000);
         await shot(`settings-${name}`);
       }
     }

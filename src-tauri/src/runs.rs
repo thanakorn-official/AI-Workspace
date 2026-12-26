@@ -9,13 +9,16 @@ use noah_core::project_key;
 use noah_core::workflow;
 use noah_engine::RunOptions;
 use noah_gitops::Change;
-use noah_store::{ProjectRow, SessionRow, SessionSummary, Store, StoredEvent, TaskRow};
+use noah_store::{ProjectRow, SessionRow, SessionSummary, SharedNote, Store, StoredEvent, TaskRow};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::Emitter;
 use ts_rs::TS;
+
+/// What the window sends instead of teams for a run that may use every agent.
+const ALL_AGENTS: &str = "*";
 
 /// The newest events a run shows; older ones stay in the database.
 const EVENT_LIMIT: usize = 2_000;
@@ -51,7 +54,11 @@ fn teams_key(id: &str) -> String {
     format!("runs.{id}.teams")
 }
 
-fn options(store: &Store, id: &str) -> CommandResult<RunOptions> {
+fn setup_key(id: &str) -> String {
+    format!("runs.{id}.setup")
+}
+
+fn options(store: &Store, data_dir: &Path, id: &str) -> CommandResult<RunOptions> {
     let mut options = RunOptions::new(orchestrator(store)?);
     options.policies = policies(store)?;
     options.allow_shell = store.setting(&shell_key(id))?.unwrap_or(false);
@@ -59,6 +66,13 @@ fn options(store: &Store, id: &str) -> CommandResult<RunOptions> {
     options.teams = store.setting(&teams_key(id))?.unwrap_or_default();
     if let Some(session) = store.session(id)? {
         options.project_memory = store.project_memory(&session.project_path)?;
+        // The goal and the scope stay as they were when the run began. The accounts are the ones the
+        // project has now, so a run that stopped on a used-up account can go on with another.
+        options.setup = store.setting(&setup_key(id))?.unwrap_or_default();
+        if let Some(setup) = crate::setup::load(store, &session.project_path) {
+            options.accounts = Some(crate::setup::run_accounts(store, data_dir, &setup)?);
+            options.orchestrator = crate::setup::manager(options.orchestrator, &setup);
+        }
     }
     Ok(options)
 }
@@ -131,6 +145,30 @@ pub fn save_project_memory(
     Ok(store.project_memory(&project)?)
 }
 
+/// What agents found out about the project, newest first. Notes about files that changed since are
+/// forgotten here too.
+#[tauri::command(async)]
+pub fn shared_notes(
+    state: tauri::State<'_, AppState>,
+    project: String,
+) -> CommandResult<Vec<SharedNote>> {
+    let store = lock(&state)?;
+    let folder = known_project(&store, &project)?;
+    let (notes, old) = noah_engine::sort_shared_notes(&folder, store.shared_notes(&project)?);
+    store.delete_shared_notes(&project, &old)?;
+    Ok(notes)
+}
+
+#[tauri::command(async)]
+pub fn delete_shared_notes(
+    state: tauri::State<'_, AppState>,
+    project: String,
+    ids: Vec<i64>,
+) -> CommandResult<Vec<SharedNote>> {
+    lock(&state)?.delete_shared_notes(&project, &ids)?;
+    shared_notes(state, project)
+}
+
 #[tauri::command]
 pub async fn pick_project_folder(
     window: tauri::WebviewWindow,
@@ -143,7 +181,7 @@ pub async fn pick_project_folder(
 }
 
 #[cfg(windows)]
-async fn choose_folder(window: &tauri::WebviewWindow) -> Option<PathBuf> {
+pub async fn choose_folder(window: &tauri::WebviewWindow) -> Option<PathBuf> {
     rfd::AsyncFileDialog::new()
         .set_parent(window)
         .pick_folder()
@@ -152,7 +190,7 @@ async fn choose_folder(window: &tauri::WebviewWindow) -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
-async fn choose_folder(_window: &tauri::WebviewWindow) -> Option<PathBuf> {
+pub async fn choose_folder(_window: &tauri::WebviewWindow) -> Option<PathBuf> {
     None
 }
 
@@ -312,13 +350,22 @@ pub fn start_run(
     workflow_id: Option<String>,
     teams: Vec<String>,
 ) -> CommandResult<String> {
+    crate::pcs::refuse_while_pulling(&state)?;
     let engine = engine(&state)?;
+    let git = crate::projects::git(&state)?;
     let (id, options) = {
         let store = lock(&state)?;
         let folder = known_project(&store, &project)?;
-        // A plain run works with the teams the user chose, and only those. A workflow's steps name
-        // their own agents.
-        if workflow_id.is_none() {
+        let setup = crate::setup::load(&store, &project);
+        if let Some(setup) = &setup {
+            // Nothing is recorded for a run whose accounts are gone.
+            crate::setup::run_accounts(&store, &state.data_dir, setup)?;
+        }
+        // A plain run works with the teams the user chose, and only those, or with every agent when
+        // the user chose that. A workflow's steps name their own agents.
+        let everyone = teams == [ALL_AGENTS];
+        let teams = if everyone { Vec::new() } else { teams };
+        if workflow_id.is_none() && !everyone {
             if teams.is_empty() {
                 return fail("Choose at least one team for this run.");
             }
@@ -339,6 +386,13 @@ pub fn start_run(
             None => None,
         };
         drop(store);
+        let setup = match &setup {
+            Some(setup) => Some(crate::setup::for_run(
+                setup,
+                &git.projects(&folder, false)?,
+            )?),
+            None => None,
+        };
         let id = match &chosen {
             Some(definition) => engine.create_workflow_run(&folder, &requirement, definition)?,
             None => engine.create_run(&folder, &requirement)?,
@@ -346,7 +400,10 @@ pub fn start_run(
         let store = lock(&state)?;
         store.set_setting(&shell_key(&id), &allow_shell)?;
         store.set_setting(&teams_key(&id), &teams)?;
-        (id.clone(), options(&store, &id)?)
+        if let Some(setup) = &setup {
+            store.set_setting(&setup_key(&id), setup)?;
+        }
+        (id.clone(), options(&store, &state.data_dir, &id)?)
     };
     spawn_run(app, engine, id.clone(), options);
     Ok(id)
@@ -365,11 +422,12 @@ pub fn resume_run(
     state: tauri::State<'_, AppState>,
     id: String,
 ) -> CommandResult<()> {
+    crate::pcs::refuse_while_pulling(&state)?;
     let engine = engine(&state)?;
     if engine.is_running(&id) {
         return fail("This run is already working.");
     }
-    let options = options(&*lock(&state)?, &id)?;
+    let options = options(&*lock(&state)?, &state.data_dir, &id)?;
     spawn_run(app, engine, id, options);
     Ok(())
 }
@@ -382,11 +440,12 @@ pub fn retry_run(
     id: String,
     allow_shell: bool,
 ) -> CommandResult<()> {
+    crate::pcs::refuse_while_pulling(&state)?;
     let engine = engine(&state)?;
     engine.retry(&id)?;
     // Retry uses "Let agents run commands" as it is now, not as it was when the run began.
     lock(&state)?.set_setting(&shell_key(&id), &allow_shell)?;
-    let options = options(&*lock(&state)?, &id)?;
+    let options = options(&*lock(&state)?, &state.data_dir, &id)?;
     spawn_run(app, engine, id, options);
     Ok(())
 }
@@ -411,6 +470,7 @@ pub async fn stop_run(state: tauri::State<'_, AppState>, id: String) -> CommandR
 /// Puts the project back as it was before the run. The window asks the user first.
 #[tauri::command]
 pub async fn undo_run(state: tauri::State<'_, AppState>, id: String) -> CommandResult<Vec<Change>> {
+    crate::pcs::refuse_while_pulling(&state)?;
     let engine = engine(&state)?;
     // Git can take a while in a large project; the window stays usable meanwhile.
     match tauri::async_runtime::spawn_blocking(move || engine.undo(&id)).await {

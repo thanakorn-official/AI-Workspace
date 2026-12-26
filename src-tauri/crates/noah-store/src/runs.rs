@@ -189,7 +189,7 @@ impl Store {
         Ok(())
     }
 
-    /// Stores the Orchestrator's plan and its tasks (all `ready`, or `blocked` until dependencies
+    /// Stores the Orchestrator's plan, or adds it to the one the run has, and its tasks (all `ready`, or `blocked` until dependencies
     /// finish) in one transaction. `assigned` gives the agent chosen for each task.
     pub fn save_plan(
         &mut self,
@@ -199,9 +199,26 @@ impl Store {
     ) -> Result<()> {
         let time = now();
         let transaction = self.connection.transaction()?;
+        // A plan for what is still missing adds its tasks to the plan the run has.
+        let before: Option<String> = transaction
+            .query_row(
+                "SELECT plan_json FROM sessions WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let whole = match before {
+            Some(before) => {
+                let mut whole: PlanResult = serde_json::from_str(&before)?;
+                whole.tasks.extend(plan.tasks.iter().cloned());
+                serde_json::to_string(&whole)?
+            }
+            None => serde_json::to_string(plan)?,
+        };
         transaction.execute(
             "UPDATE sessions SET plan_json = ?1, updated_at = ?2 WHERE id = ?3",
-            params![serde_json::to_string(plan)?, time, id],
+            params![whole, time, id],
         )?;
         for task in &plan.tasks {
             let agent = assigned
@@ -524,6 +541,7 @@ mod tests {
             })
             .unwrap();
         let plan = PlanResult {
+            notes: Vec::new(),
             goal: "g".into(),
             tasks: vec![task("t1", &[]), task("t2", &["t1"])],
         };

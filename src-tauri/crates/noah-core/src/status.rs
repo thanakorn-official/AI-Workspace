@@ -114,11 +114,21 @@ impl SessionStatus {
             Idle => &[Planning, Executing, Cancelled],
             Planning => &[AwaitingPlanApproval, Executing, Paused, Failed, Cancelled],
             AwaitingPlanApproval => &[Executing, Cancelled],
-            Executing => &[Paused, Integrating, Completed, Blocked, Failed, Cancelled],
+            // The finished work is checked as a whole before the run is completed.
+            Executing => &[
+                Paused,
+                Integrating,
+                Verifying,
+                Completed,
+                Blocked,
+                Failed,
+                Cancelled,
+            ],
             // A paused run resumes where it stopped: planning again if it had no plan yet.
             Paused => &[Planning, Executing, Cancelled, Failed],
             Integrating => &[Verifying, Failed, Cancelled],
-            Verifying => &[Completed, Failed, Cancelled],
+            // Something was still missing: the Orchestrator plans the rest.
+            Verifying => &[Planning, Paused, Completed, Failed, Cancelled],
             Blocked => &[Executing, Cancelled, Failed],
             Completed | Failed | Cancelled => &[],
         }

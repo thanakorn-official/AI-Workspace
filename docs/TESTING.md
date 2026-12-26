@@ -23,6 +23,7 @@ pnpm test
 pnpm notices --check      # third-party notices match the lock files
 pnpm tauri build          # app and installer
 pnpm e2e                  # the built app, end to end
+pnpm e2e:pcs              # My PCs, with two windows of the built app
 pnpm e2e:installer        # the installer, end to end
 ```
 
@@ -40,6 +41,12 @@ pnpm e2e:installer        # the installer, end to end
   - importing NOAH 1 data (with a fixture, and optionally a copy of real data, see below).
 - **`noah-gitops`:** snapshots, changes, restore, filters and hooks turned off, scopes, and
   worktrees (made outside the project, applied back, removed, also when already gone).
+  Also: folders with several repositories (joined snapshots, worktrees, undo), the project list, commits
+  in the user's name and what they refuse, and bringing two copies of a project up to date: new,
+  changed, deleted and uncommitted files, merges, clashes, branches that went apart, damaged or
+  hostile data, and undo.
+- **`noah-peers`:** the encrypted link (a wrong key, a message that is too long, a connection that ends) and two PCs on this
+  computer that find each other, ask, and fetch a project. The tests use ports of their own.
 - **`noah-providers`:**
   - each adapter's arguments and stream parser;
   - the environment allowlist (keys removed);
@@ -59,6 +66,9 @@ pnpm e2e:installer        # the installer, end to end
   - undo, during which the run cannot start again and a new run of the project waits;
   - crash recovery;
   - stop;
+  - project setup: the chosen accounts plan and work, move to each other when one is out, and stop when
+    none is left; projects and paths that may not change; going on until the whole is finished;
+  - shared notes and Go reach the next agents, and a note goes when its file changes;
   - workflows: route taken and skipped, needs changes, review without decision, pause, recovery,
     a CLI error retried, earlier output left out;
   - tasks side by side: three at once in worktrees with the work reaching the project, group
@@ -66,9 +76,9 @@ pnpm e2e:installer        # the installer, end to end
     tried again, slow Git for one task not holding up the others (a Git that takes three seconds),
     pause now stopping all of them, and worktrees cleared after a crash without
     touching the project folder.
-- **App crate:** chat answer decoding, backup file names, restore keeping the replaced data, and which
+- **App crate:** the whole pull between two PCs over the encrypted link, chat answer decoding, backup file names, restore keeping the replaced data, and which
   NOAH program "Open Chat" starts.
-- **Window (`vitest`):** tree, activity, live output, workflow editor and i18n models (including
+- **Window (`vitest`):** the three first steps, project setup, Go and the parts of a run, the pull button, tree, activity, live output, workflow editor and i18n models (including
   the Thai words for messages from Rust), and store selectors.
   These are pure functions; there is no DOM test library.
 
@@ -92,6 +102,11 @@ What it checks:
 1. **Safety, before anything runs:** the only CLI in reach is the fake one in the temporary
    folder. At the end, the user's own `noah.sqlite` is unchanged.
 2. **Orchestrator run:**
+   - a new window shows the three first steps and points at the next one; a project without a run puts the box
+     for the task in the middle, and an example fills it;
+   - the first run asks about the project in three steps, with the signed-in account filled in; the answers are kept and
+     later runs do not ask;
+   - Go counts the finished tasks, and a note an agent left is in Shared notes;
    - the tree updates live through planning, working, review and done;
    - the files are written;
    - the tabs sit under the project's name, and picking a task in the tree or in Progress opens Details;
@@ -104,7 +119,7 @@ What it checks:
 4. **Instant Chat:** the answer streams in, and the suggested task lands in the command bar.
    "Open Chat" starts the Chat program, a stand-in in the temporary folder. The three CLIs can be
    picked, and each keeps its model.
-   **Usage:** Settings shows Claude Code's percentages without a click.
+   **Usage:** AI accounts shows Claude Code's percentages without a click.
    **Updates:** Settings shows the version, and turning automatic updates off is kept.
 5. **Pause now:** the half-done change is undone and the task waits; Resume finishes it.
    **Side by side:** two independent tasks work at the same time, their work stays out of the
@@ -124,9 +139,11 @@ What it checks:
 6. **Crash:** `noah.exe` is killed mid-task. On the next start the run waits as Paused, the
    change is undone and kept under `refs/noah/recovered/`, and Resume finishes it.
 7. **Reopen:** runs, trees, chat and the workflow all come back.
-   **Settings → CLIs:** an account is added for the fake Claude Code with a login folder of its
+   **AI accounts:** an account is added for the fake Claude Code with a login folder of its
    own, the normal login is chosen again, the added account is removed after the question and its
    folder is gone; a backup order is saved and kept. **Project memory** is saved and kept.
+   **Git:** of several changed files only the ticked one is committed, in the name Git knows.
+   **My PCs:** without a key nothing is connected or shared. The test never makes a key, so it opens no port.
 8. **Backup, export and restore through Windows' own file dialogs**, filled in by
    `file-dialog.ps1`:
    - the export holds the runs and chat;
@@ -138,6 +155,21 @@ Run it after `pnpm tauri build --no-bundle` (or a full build). `NOAH_E2E_KEEP=1`
 temporary folder and screenshots. `NOAH_E2E_APP=<path to noah.exe>` runs the test (and
 `shots.mjs`) against another build, for example one made with `CARGO_TARGET_DIR` while an open
 AI Workspace window holds `target/release/noah.exe`.
+
+## Two PCs (`scripts/e2e/two-pcs.mjs`)
+
+Two windows of the built app stand in for two PCs, each with its own data folder and name. `NOAH_PCS_AT`
+gives each a loopback address of its own, so nothing reaches the network. No CLI runs. It checks that:
+- nothing is connected without a key and nothing is shared until it is ticked;
+- a project with two repositories is copied with its history, its uncommitted change and its memory, and
+  without ignored files;
+- one press brings the other PC's work over, undo takes files and branch back, and it can be pulled again;
+- changes of both PCs in one file are put together, and the same line asks first and changes nothing until
+  then;
+- unticking a project, or a new key, cuts the other PC off.
+
+Finding each other on a real network, the question of Windows' firewall and a VPN need two PCs and are
+checked by hand.
 
 ## Screenshots for a design check (`scripts/e2e/shots.mjs`)
 
@@ -172,6 +204,8 @@ and dark at 1280×800 and 1920×1080 to the folder's `review` subfolder. Delete 
 - Real Codex and Antigravity task work through AI Workspace 2 (see [PROVIDERS.md](PROVIDERS.md)).
 - Signing in to an added account (it opens the CLI's own sign-in window), and moving work to a
   backup CLI with real CLIs. The engine tests cover the move with the fake caller.
+- Two real PCs: the firewall question, a slow or lost network, and a VPN. The tests connect two copies on
+  one computer.
 - Dragging steps in the workflow editor. The tests select steps and move them with the keyboard.
 - The system folder picker. The test adds the project through AI Workspace's command.
 - Updating an installed AI Workspace to a newer release from its own window. NOAH's other programs use

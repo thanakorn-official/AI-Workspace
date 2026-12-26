@@ -40,7 +40,7 @@ version with `--version` and uses the first file that answers.
 | Codex (`codex`) | `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`, `~\.local\bin`, PATH, npm global packages |
 | Antigravity (`agy`) | `%LOCALAPPDATA%\agy\bin`, `~\.local\bin`, PATH |
 
-AI Workspace does not install, update or sign out a CLI; NOAH installs them. Settings → CLIs shows each one's state. Its
+AI Workspace does not install, update or sign out a CLI; NOAH installs them. The AI accounts page shows each one's state. Its
 "Sign in" button opens the CLI's own sign-in command in a console window, for the account chosen
 there: `claude auth login`, `codex login` or `agy login` (checked against `--help`). Accounts and
 the backup order are described in [ARCHITECTURE.md](ARCHITECTURE.md#accounts-and-the-backup-order).

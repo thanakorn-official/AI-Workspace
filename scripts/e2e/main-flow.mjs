@@ -13,7 +13,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { built, EXE } from "./built.mjs";
-import { connect } from "./cdp.mjs";
+import { connect, openTab } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const APP = process.env.NOAH_E2E_APP ?? built("release", `noah${EXE}`);
@@ -124,7 +124,7 @@ const scenario = (fixed) => ({
     { contains: "E2E-FIX", stdout: answer({ summary: "Added the heading." }), write_files: [["about.html", "<h1>About</h1>\n"]], line_delay_ms: 150 },
     { contains: "E2E-BUILD", stdout: answer({ summary: "Wrote the about page." }), write_files: [["about.html", "<p>about</p>\n"]], line_delay_ms: 150 },
     { contains: '"id":"slow"', stdout: answer({ summary: "Wrote slow.txt." }, 3, SLOW_STEPS), write_files: [["slow.txt", "slow\n"]], line_delay_ms: 500, hang_ms: 8_000 },
-    { contains: '"id":"t-menu"', stdout: answer({ summary: "Wrote menu.html." }, 3, MENU_STEPS), write_files: [["menu.html", "<h1>Menu</h1>\n"]], line_delay_ms: 600 },
+    { contains: '"id":"t-menu"', stdout: answer({ summary: "Wrote menu.html.", notes: [{ text: "Pages are plain HTML without a build step.", files: ["index.html"] }] }, 3, MENU_STEPS), write_files: [["menu.html", "<h1>Menu</h1>\n"]], line_delay_ms: 600 },
     { contains: '"id":"t-style"', stdout: answer({ summary: "Wrote style.css." }), write_files: [["style.css", "body { color: #333; }\n"]], line_delay_ms: 600 },
     { contains: "SLOW-RUN", stdout: answer(SLOW_PLAN, 3, used("p1", "Glob", { pattern: "*.html" }, "index.html")), line_delay_ms: 100 },
     { contains: '"id":"p-one"', stdout: answer({ summary: "Wrote one.txt." }), write_files: [["one.txt", "one\n"]], line_delay_ms: 500 },
@@ -216,20 +216,22 @@ async function launch() {
   app = spawn(APP, [], { env, stdio: "ignore" });
   for (let waited = 0; waited < 60_000; waited += 250) {
     try {
-      await fetch(`http://127.0.0.1:${PORT}/json`);
-      break;
+      const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+      // The browser answers a moment before it has a window.
+      if (targets.some((target) => target.type === "page")) break;
     } catch {
-      await new Promise((r) => setTimeout(r, 250));
+      // Not listening yet.
     }
+    await new Promise((r) => setTimeout(r, 250));
   }
   const page = await connect(PORT);
   await page.send("Emulation.setDeviceMetricsOverride", { width: 1500, height: 940, deviceScaleFactor: 1, mobile: false });
-  must("window opened", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000));
+  must("window opened", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000));
   if (await page.ev(`localStorage.getItem("noah.language") !== "en"`)) {
     // The checks read English labels; the first start would otherwise follow the system language.
     await page.ev(`localStorage.setItem("noah.language", "en"); localStorage.setItem("noah.theme", "light"); location.reload(); 1`);
     await page.sleep(500);
-    must("window reloaded in English", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000));
+    must("window reloaded in English", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000));
   }
   // NOAH ships no team. Runs work with the teams the user picks, so one team holds every agent.
   if (!(await page.invoke("list_teams", {})).some((team) => team.id === "e2e-crew")) {
@@ -237,7 +239,7 @@ async function launch() {
     await page.invoke("save_team", { team: { id: "e2e-crew", name: "E2E crew", description: "Every agent, for the tests.", icon: "users", enabled: true, levels: [{ name: "All agents", agentIds: agents.map((agent) => agent.id) }], builtIn: false } });
     await page.ev(`location.reload(); 1`);
     await page.sleep(500);
-    must("window reloaded with the team", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000));
+    must("window reloaded with the team", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000));
   }
   return page;
 }
@@ -263,9 +265,26 @@ async function openProjectFromHome(page) {
 /** Opens the steps of a finished task in Progress, once the run has been read. */
 async function openSteps(page, task) {
   const toggle = `document.querySelector('#panel-progress [data-task="${task}"] .steps-toggle')`;
-  await page.click(`document.querySelector("#tab-progress")`);
+  await openTab(page, "progress");
   must(`the steps of ${task} can be opened`, await page.waitFor(`!!${toggle}`));
   await page.click(toggle);
+}
+
+/** The questions before the first run: filled in already, asked once. */
+async function answerSetup(page) {
+  must("the first run asks about the project", await page.waitFor(`!!document.querySelector("dialog[open] .setup-form")`));
+  check("the setup starts with the signed-in account, asking once, going on until done", await page.waitFor(`document.querySelector("#setup-manager").value === "claude_code/default" && document.querySelector("#setup-once").checked && document.querySelector("#setup-until-done").checked && document.querySelectorAll(".setup-helpers input:checked").length === 1`, 20_000));
+  await page.type(`document.querySelector("#setup-about")`, "A site for a lemonade stand.");
+  const step = () => page.ev(`document.querySelector(".setup-steps [aria-selected=true]").id + ":" + [...document.querySelectorAll(".setup-form section:not([hidden])")].map((pane) => pane.id).join()`);
+  const seen = [await step()];
+  writeFileSync(join(shots, "0-setup.png"), await page.screenshot());
+  await page.click(`document.querySelector("#setup-next")`);
+  seen.push(await step());
+  await page.click(`document.querySelector("#setup-next")`);
+  seen.push(await step());
+  check("the setup asks one thing at a time: what, who, how far", seen.join(" ") === "setup-step-goal:setup-pane-goal setup-step-who:setup-pane-who setup-step-scope:setup-pane-scope" && !(await page.ev(`!!document.querySelector("#setup-next")`)), seen.join(" "));
+  await page.type(`document.querySelector("#setup-keep-out")`, "private/**");
+  await page.click(`document.querySelector("#setup-save")`);
 }
 
 /** Starts a run from the command bar and waits until the window shows it. */
@@ -281,6 +300,7 @@ async function start(page, requirement) {
     check("the chosen team shows on the picker", await page.waitFor(`!document.querySelector(".team-picker[data-empty]") && document.querySelector(".team-picker-label").textContent.length > 0`));
   }
   await page.click(`document.querySelector(".command-bar button[type=submit]")`);
+  if ((await page.invoke("project_setup", { project })).setup === null) await answerSetup(page);
   must(`run started: ${requirement}`, await page.waitFor(`window.__TAURI_INTERNALS__.invoke("list_runs", { project: ${JSON.stringify(project)} }).then((runs) => runs.length === ${before + 1})`, 20_000));
   must("window follows the new run", await page.waitFor(`!!document.querySelector(".run-bar")?.textContent.includes(${JSON.stringify(requirement)})`));
 }
@@ -314,15 +334,28 @@ try {
   const found = status.filter((item) => item.install).map((item) => item.install.path);
   must("no CLI from this machine is in reach", found.every((path) => inside(path, temp)), found.join(", "));
   check("starts empty: no project, no runs", await page.ev(`!!document.querySelector(".workspace-empty")`));
+  check("the start finds the signed-in account and points at step 2, the folder", await page.waitFor(`[...document.querySelectorAll(".start > ol > li")].map((step) => step.dataset.state).join() === "done,now,later" && document.querySelectorAll(".start .button-primary").length === 1 && document.querySelector("#start-folder").classList.contains("button-primary") && document.querySelector("#start-task").disabled`, 20_000));
+  writeFileSync(join(shots, "0-start.png"), await page.screenshot());
 
   // The folder picker is the system's dialog; the test adds the folder the way it would.
   await page.invoke("add_project", { path: project });
   await page.invoke("save_team", { team: { id: "e2e-web", name: "Web", description: "Writes pages.", icon: "globe", enabled: true, levels: [{ name: "Pages", agentIds: ["text-processing", "development"] }], builtIn: false } });
   await page.ev(`localStorage.setItem("noah.project", ${JSON.stringify(project)}); location.reload(); 1`);
   check("the window opens on Home", await page.waitFor(`!!document.querySelector(".home")`));
+  check("with a folder there, step 3 is next", await page.waitFor(`[...document.querySelectorAll(".start > ol > li")].map((step) => step.dataset.state).join() === "done,done,now"`, 20_000));
   await openProjectFromHome(page);
-  check("the command bar is at the bottom", await page.ev(`(() => { const bar = document.querySelector(".command-bar").getBoundingClientRect(); const main = document.querySelector(".main-panel").getBoundingClientRect(); return bar.top >= main.bottom - 1; })()`));
-  check("one strip of tabs sits right under the project's name, with Details and Memory in it, and nothing is beside the tree", await page.ev(`(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(); const tabs = [...document.querySelectorAll(".workspace [role=tab]")].map((b) => b.id); return document.querySelectorAll(".workspace [role=tablist]").length === 1 && tabs.join() === "tab-tree,tab-progress,tab-activity,tab-runs,tab-details,tab-memory" && Math.abs(box(".project-tabs").top - box(".project-bar").bottom) < 2 && Math.abs(box(".main-panel").width - box(".workspace").width) < 2; })()`));
+  check("before the first run the box for the task takes the middle, and the options wait", await page.waitFor(`(() => { const shown = (s) => (document.querySelector(s)?.getClientRects().length ?? 0) > 0; return shown(".first-question") && shown("#requirement") && !shown(".main-panel") && !shown(".team-picker") && !shown(".project-views"); })()`));
+  await page.click(`document.querySelector(".first-examples button")`);
+  check("an example fills the box", await page.waitFor(`document.querySelector("#requirement").value === document.querySelector(".first-examples button").textContent`));
+  writeFileSync(join(shots, "0-first.png"), await page.screenshot());
+  await page.type(`document.querySelector("#requirement")`, "");
+  // The steps below use the options, so they stay open.
+  await page.click(`document.querySelector("#run-options")`);
+  check("one click shows the options, and keeps them", await page.waitFor(`!!document.querySelector(".plan-picker") && localStorage.getItem("noah.runOptions") === "open"`));
+  check("every agent may take work until a team is chosen", await page.ev(`document.querySelector(".team-picker-label").textContent === "All agents"`));
+  await page.click(`document.querySelector(".team-picker-button")`);
+  await page.click(`document.querySelector("[data-everyone]")`);
+  await page.click(`document.querySelector(".team-picker-button")`);
   await page.click(`document.querySelector(".project-bar .back")`);
   check("the back button returns to Home", await page.waitFor(`!!document.querySelector(".home") && !document.querySelector(".workspace")`));
   check("Home shows when the project was opened", await page.waitFor(`document.querySelector(".project-card")?.textContent.includes("Opened")`));
@@ -353,7 +386,7 @@ try {
   const live = await page.ev(`document.querySelector(".inspector .live-output")?.textContent ?? ""`);
   check("live output reads as text, not raw JSON", live !== "" && !live.includes('{"'), live.slice(0, 200));
   writeFileSync(join(shots, "1-details.png"), await page.screenshot());
-  await page.click(`document.querySelector("#tab-tree")`);
+  await openTab(page, "tree");
   check("the tree is back with the task still marked", await page.waitFor(`!document.querySelector("#panel-tree").hidden && document.querySelector(".node-task .node-main[aria-pressed=true]")?.textContent.includes("Style the menu")`));
   writeFileSync(join(shots, "1-run.png"), await page.screenshot());
 
@@ -363,7 +396,22 @@ try {
   check("Progress shows each step the agent took, in order", did.length === 4 && did[1].includes("I will look at the home page first.") && did[2].includes("Read") && did[2].includes("index.html") && did[2].includes("2 lines") && did[3].includes("Write") && did[3].includes("+<h1>Menu</h1>"), JSON.stringify(did));
   check("what was in a file the agent read is kept nowhere", !JSON.stringify(await page.invoke("run_detail", { id: (await page.invoke("list_runs", { project }))[0].id })).includes("PRIVATE LINE"));
   writeFileSync(join(shots, "1-steps.png"), await page.screenshot());
-  await page.click(`document.querySelector("#tab-tree")`);
+  await openTab(page, "tree");
+
+  // What the project is stays in its setup, and what the agents learned in the shared notes.
+  const setup = (await page.invoke("project_setup", { project })).setup;
+  check("the answers are kept for the project", setup?.about === "A site for a lemonade stand." && setup.keepOut.join() === "private/**" && setup.untilDone && !setup.askEveryTime, JSON.stringify(setup));
+  check("the command bar is at the bottom", await page.ev(`(() => { const bar = document.querySelector(".command-bar").getBoundingClientRect(); const main = document.querySelector(".main-panel").getBoundingClientRect(); return bar.top >= main.bottom - 1; })()`));
+  check("four subjects sit right under the project's name with the open one's views, and nothing is beside the tree", await page.ev(`(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(); const ids = (s) => [...document.querySelectorAll(s)].map((b) => b.id).join(); return ids(".project-tabs nav button") === "group-now,group-past,group-files,group-knowledge" && ids(".workspace [role=tab]") === "tab-tree,tab-progress,tab-details" && Math.abs(box(".project-tabs").top - box(".project-bar").bottom) < 2 && Math.abs(box(".main-panel").width - box(".workspace").width) < 2; })()`));
+  check("the run went through plan, do and check", await page.ev(`[...document.querySelectorAll(".go-step")].map((step) => step.dataset.state).join() === "done,done,done"`));
+  await page.click(`document.querySelector("#see-files")`);
+  check("a finished run leads to the files it changed", await page.waitFor(`!document.querySelector("#panel-git").hidden && document.querySelector("#group-files").hasAttribute("aria-current")`));
+  await openTab(page, "tree");
+  check("Go says that everything is done", await page.waitFor(`document.querySelector(".go-strip")?.textContent.includes("2 of 2 done")`), await page.ev(`document.querySelector(".go-strip")?.textContent ?? ""`));
+  await openTab(page, "notes");
+  check("a note an agent left is there for the others", await page.waitFor(`document.querySelector(".shared-notes li")?.textContent.includes("Pages are plain HTML without a build step.") && document.querySelector(".shared-notes li").textContent.includes("Write the menu page")`));
+  writeFileSync(join(shots, "1-notes.png"), await page.screenshot());
+  await openTab(page, "tree");
 
   await page.button("Undo run");
   await page.click(`document.querySelector("dialog[open] .dialog-actions button:last-child")`);
@@ -409,13 +457,13 @@ try {
   check("Inspector names the step a task waits for, not its id", verdict.includes("Build step") && !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(verdict));
   const activity = await page.ev(`[...document.querySelectorAll(".activity li")].map((l) => l.textContent).join(" | ")`);
   check("activity names steps, not ids", activity.includes("Review step: Done") && !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(activity));
-  await page.click(`document.querySelector("#tab-progress")`);
+  await openTab(page, "progress");
   check("the Progress tab lists every task under its own state", await page.waitFor(`document.querySelectorAll("#panel-progress .progress-group[data-phase=passed] .progress-row").length === 3 && !document.querySelector("#panel-progress .progress-group[data-phase=failed]")`));
   check("the Progress tab counts the passed tasks", await page.ev(`document.querySelector("#panel-progress .progress-counts [data-phase=passed] b")?.textContent === "3"`));
-  check("the run bar tallies the tasks", await page.ev(`document.querySelector(".run-tally")?.textContent.includes("3")`));
+  check("Go counts the tasks", await page.ev(`document.querySelector(".go-strip")?.textContent.includes("3 of 3 done")`));
   await page.click(`document.querySelector("#panel-progress .progress-row .link")`);
   check("a task picked in Progress opens in Details", await page.waitFor(`!document.querySelector("#panel-details").hidden && document.querySelector(".inspector h2")?.textContent === document.querySelector("#panel-progress .progress-row .link").textContent`));
-  await page.click(`document.querySelector("#tab-tree")`);
+  await openTab(page, "tree");
   writeFileSync(join(shots, "2-workflow.png"), await page.screenshot());
 
   // 3. Instant Chat: the answer appears while it is written; a suggested task goes to the command bar.
@@ -466,10 +514,11 @@ try {
   for (let i = 0; i < 50 && !existsSync(chatRecord); i++) await page.sleep(100);
   check("Open Chat starts the Chat program", existsSync(chatRecord) && await page.ev(`!document.querySelector(".notice")`));
   writeFileSync(join(shots, "3-ask.png"), await page.screenshot());
-  // Settings: the CLI's usage, and updates.
-  await page.click(`document.querySelector(".rail [data-page=settings]")`);
+  // AI accounts: the CLI's usage. Settings: updates.
+  await page.click(`document.querySelector(".rail [data-page=accounts]")`);
   check("the CLI's percentages show without a click", await page.waitFor(`[...document.querySelectorAll("[aria-labelledby=cli-claude_code] .meter-value")].map((v) => v.textContent).join() === "45%,12%"`, 20_000));
   writeFileSync(join(shots, "3-usage.png"), await page.screenshot());
+  await page.click(`document.querySelector(".rail [data-page=settings]")`);
   await page.button("Updates", `document.querySelector(".settings-nav")`);
   check("Settings shows the installed version", await page.waitFor(`document.querySelector("#section-updates + .hint")?.textContent.includes(${JSON.stringify(VERSION)})`));
   check("updates are automatic at first", await page.waitFor(`document.querySelector(".update-auto input")?.disabled === false && document.querySelector(".update-auto input").checked`));
@@ -477,13 +526,12 @@ try {
   await page.sleep(300);
   check("turning them off is kept", (await page.invoke("auto_update")) === false);
   writeFileSync(join(shots, "3-updates.png"), await page.screenshot());
-  await page.button("CLIs and usage", `document.querySelector(".settings-nav")`);
   await page.click(`document.querySelector(".rail [data-page=chat]")`);
   must("the project's chat comes back", await page.waitFor(`document.querySelectorAll(".chat-message").length === 2 && !!document.querySelector(".chat-suggestion button")`));
   await page.click(`document.querySelector(".chat-suggestion button")`);
   check("suggested task lands in the command bar", await page.waitFor(`document.querySelector("#requirement").value === ${JSON.stringify(CHAT.suggestedTask)}`));
   writeFileSync(join(shots, "3-chat.png"), await page.screenshot());
-  await page.click(`document.querySelector("#tab-tree")`);
+  await openTab(page, "tree");
 
   // 4. Pause now undoes the working task; Resume finishes it.
   await page.type(`document.querySelector(".plan-picker select")`, "");
@@ -491,14 +539,14 @@ try {
   must("slow task started", await page.waitFor(`[...document.querySelectorAll(".node-task")].some((n) => n.dataset.status === "running")`, 20_000));
   for (let i = 0; i < 40 && fileText("slow.txt") === null; i++) await page.sleep(100);
   check("the task changed a file before the pause", fileText("slow.txt") === "slow\n");
-  await page.click(`document.querySelector("#tab-progress")`);
+  await openTab(page, "progress");
   check("while an agent works, its steps are open and end with the tool at work", await page.waitFor(`(() => { const steps = [...document.querySelectorAll('#panel-progress [data-task="slow"] .steps > .step')]; return steps.length === 2 && steps[0].textContent.includes("Read") && steps[0].textContent.endsWith("1 line") && steps[1].dataset.kind === "working" && steps[1].textContent.includes("Edit") && steps[1].textContent.includes("slow.txt"); })()`, 8_000), await page.ev(`document.querySelector('#panel-progress [data-task="slow"]')?.textContent ?? ""`));
   await page.ev(`document.documentElement.dataset.theme = "dark"; 1`);
   await page.sleep(300);
   writeFileSync(join(shots, "4-working-dark.png"), await page.screenshot());
   await page.ev(`document.documentElement.dataset.theme = localStorage.getItem("noah.theme") ?? "auto"; 1`);
   check("the Orchestrator's planning is listed too", await page.ev(`document.querySelector("#panel-progress [data-plan]")?.textContent.includes("What it did (1)") ?? false`));
-  await page.click(`document.querySelector("#tab-tree")`);
+  await openTab(page, "tree");
   await page.button("Pause now");
   check("run paused", await page.waitFor(`document.querySelector(".run-bar .chip")?.dataset.status === "paused" && !!document.querySelector(".run-bar")?.textContent.includes("Resume")`, 20_000));
   check("the paused task's change was undone", fileText("slow.txt") === null);
@@ -538,7 +586,7 @@ try {
   await start(page, "FAIL-RUN: write some files.");
   const failed = (await follow(page, "failed", 60_000)).map((state) => JSON.parse(state));
   must("the run with failing tasks ends as failed", failed.at(-1)?.run === "failed", JSON.stringify(failed.at(-1)));
-  await page.click(`document.querySelector("#tab-progress")`);
+  await openTab(page, "progress");
   const readRows = async () => JSON.parse(await page.ev(`JSON.stringify(Object.fromEntries([...document.querySelectorAll("#panel-progress .progress-row")].map((row) => [row.dataset.task, { phase: row.dataset.phase, kind: row.querySelector(".progress-reason")?.dataset.kind ?? null, text: (row.querySelector(".progress-reason") ?? row.querySelector(".progress-body > .hint"))?.textContent ?? "", attempts: row.querySelectorAll(".progress-attempts li").length }])))`));
   const rows = await readRows();
   const says = (id, phase, kind, ...words) => rows[id]?.phase === phase && rows[id].kind === kind && words.every((word) => rows[id].text.includes(word));
@@ -549,7 +597,7 @@ try {
   check("Progress: a refused review shows what the reviewer wants", says("f-review", "failed", "review", "The draft has no title.", "Add a title."), JSON.stringify(rows["f-review"]));
   check("Progress: the task after a failed one did not start and names that task, not its id", says("f-after", "stopped", null, "Write the client page") && !rows["f-after"].text.includes("f-check"), JSON.stringify(rows["f-after"]));
   check("every try is listed: two for easy work, three for medium", rows["f-check"]?.attempts === 2 && rows["f-review"]?.attempts === 3, `${rows["f-check"]?.attempts}, ${rows["f-review"]?.attempts}`);
-  check("the run bar says why, and how many failed", await page.ev(`document.querySelector(".run-why")?.textContent.includes("client.html") && document.querySelector(".run-tally").textContent.includes("4 Failed")`), await page.ev(`(document.querySelector(".run-why")?.textContent ?? "") + " / " + (document.querySelector(".run-tally")?.textContent ?? "")`));
+  check("the run bar says why, and how many failed", await page.ev(`document.querySelector(".run-why")?.textContent.includes("client.html") && document.querySelector(".go-strip").textContent.includes("4 failed")`), await page.ev(`(document.querySelector(".run-why")?.textContent ?? "") + " / " + (document.querySelector(".go-strip")?.textContent ?? "")`));
   check("every number in the summary can be read against its background", await page.ev(`[...document.querySelectorAll("#panel-progress .progress-counts b")].length === 3 && [...document.querySelectorAll("#panel-progress .progress-counts b")].every((b) => getComputedStyle(b).backgroundColor === "rgba(0, 0, 0, 0)")`));
   writeFileSync(join(shots, "2-failed.png"), await page.screenshot());
   await page.click(`document.querySelector('#panel-progress [data-task="f-review"] .link')`);
@@ -560,7 +608,7 @@ try {
   await page.sleep(500);
   await openProjectFromHome(page);
   await page.waitFor(`document.querySelectorAll("#panel-progress .progress-row").length === 6`);
-  await page.click(`document.querySelector("#tab-progress")`);
+  await openTab(page, "progress");
   const thai = await page.ev(`JSON.stringify([...document.querySelectorAll("#panel-progress .progress-reason strong, #panel-progress .progress-reason p, #panel-progress .progress-attempts p, #panel-progress .progress-body > .hint, .run-why")].map((e) => e.textContent))`);
   check("in Thai, every reason is in Thai", JSON.parse(thai).length >= 14 && JSON.parse(thai).every((text) => /[\u0E00-\u0E7F]/.test(text)), JSON.parse(thai).filter((text) => !/[\u0E00-\u0E7F]/.test(text)).join(" | "));
   writeFileSync(join(shots, "2-failed-th.png"), await page.screenshot());
@@ -577,7 +625,7 @@ try {
   const tried = Object.fromEntries((await page.invoke("run_detail", { id: (await page.invoke("list_runs", { project }))[0].id })).tasks.map((item) => [item.taskId, item]));
   check("the task that had worked was not run again", !retried.some((state) => state.tasks.some((item) => item.startsWith("Write good.txt=") && item !== "Write good.txt=completed")) && tried["f-good"]?.attempt === 1, String(tried["f-good"]?.attempt));
   check("no failure is left in the window", await page.ev(`!document.querySelector(".run-why") && !document.querySelector("#panel-progress .progress-row[data-phase=failed]")`));
-  await page.click(`document.querySelector("#tab-tree")`);
+  await openTab(page, "tree");
 
   // 4d. Commands are allowed for the run, but no agent has the tool: the window warns before the run,
   // a task that needs a command stops at once, and both say what to turn on.
@@ -595,7 +643,7 @@ try {
   await start(page, "COMMANDS-RUN: measure it.");
   const stopped = (await follow(page, "failed")).map((state) => JSON.parse(state));
   must("the run stops at the task that needs a command", stopped.at(-1)?.run === "failed", JSON.stringify(stopped.at(-1)));
-  await page.click(`document.querySelector("#tab-progress")`);
+  await openTab(page, "progress");
   const bench = (await readRows())["c-bench"];
   check("Progress says commands are missing and what to turn on", bench?.kind === "commands" && bench.text.includes("Agents page"), JSON.stringify(bench));
   check("no attempt was used on it", bench?.attempts === 0 && !stopped.some((state) => state.tasks.includes("Run the benchmark=running")), JSON.stringify(bench));
@@ -625,7 +673,7 @@ try {
   await page.ev(`localStorage.setItem("noah.language", "en"); location.reload(); 1`);
   await page.sleep(500);
   await openProjectFromHome(page);
-  await page.click(`document.querySelector("#tab-tree")`);
+  await openTab(page, "tree");
   // Back to how it was, for the checks that follow.
   await page.click(`document.querySelector(".command-options .check input")`);
   await page.click(`document.querySelector(".rail [data-page=agents]")`);
@@ -653,7 +701,7 @@ try {
 
   // 6. Everything else came back too. Newest first: the workflow run was the second one started.
   const RUNS = 7;
-  await page.click(`document.querySelector("#tab-runs")`);
+  await openTab(page, "runs");
   await page.waitFor(`document.querySelectorAll(".runs li").length === ${RUNS}`);
   const runs = await page.ev(`[...document.querySelectorAll(".runs li")].map((l) => l.querySelector(".chip")?.dataset.status)`);
   check("every run is listed as finished", runs.length === RUNS && runs.every((value) => value === "completed"), runs.join(","));
@@ -669,8 +717,8 @@ try {
   check("workflow comes back", options.includes("Workflow: Build, check, fix"));
   check("no errors after reopening", page.errors.length === 0, page.errors.join(" | "));
 
-  // 6b. Settings → CLIs: a second account for Claude Code, and a backup order.
-  await page.click(`document.querySelector(".rail [data-page=settings]")`);
+  // 6b. AI accounts: a second account for Claude Code, and a backup order.
+  await page.click(`document.querySelector(".rail [data-page=accounts]")`);
   const claudeCard = `[...document.querySelectorAll(".cli-card")].find((c) => c.querySelector("h3")?.textContent === "Claude Code")`;
   must("claude card has its accounts", await page.waitFor(`${claudeCard}?.querySelectorAll(".account input").length === 1`));
   await page.button("Add account", claudeCard);
@@ -696,21 +744,48 @@ try {
   check("backup order saved", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("Backup order saved")`));
   const order = await page.invoke("get_backup_order");
   check("backup order kept", JSON.stringify(order) === JSON.stringify([{ providerId: "codex_cli", modelId: "auto" }]), JSON.stringify(order));
-  writeFileSync(join(shots, "4-settings-clis.png"), await page.screenshot());
-  check("no errors on the CLI settings", page.errors.length === 0, page.errors.join(" | "));
+  writeFileSync(join(shots, "4-accounts.png"), await page.screenshot());
+  check("no errors on the accounts", page.errors.length === 0, page.errors.join(" | "));
 
   // 6c. Project memory, kept per project.
   await page.click(`document.querySelector(".rail [data-page=workspace]")`);
   await openProjectFromHome(page);
-  await page.click(`document.querySelector("#tab-memory")`);
+  await openTab(page, "memory");
   must("memory editor shown", await page.waitFor(`document.querySelector("#project-memory") !== null`));
   await page.type(`document.querySelector("#project-memory")`, "Prices are in baht.");
-  await page.click(`document.querySelector("#tab-tree")`);
-  await page.click(`document.querySelector("#tab-memory")`);
+  await openTab(page, "tree");
+  await openTab(page, "memory");
   check("unsaved notes survive a look at another tab", await page.ev(`document.querySelector("#project-memory").value === "Prices are in baht."`));
   await page.button("Save", `document.querySelector(".memory")`);
   check("project memory saved", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("Project memory saved")`));
   writeFileSync(join(shots, "5-memory.png"), await page.screenshot());
+
+  // 6d. Git: only the chosen file is committed, in the name Git knows, and nothing else of the project moves.
+  git("config", "user.name", "Lemon Owner");
+  git("config", "user.email", "owner@example.invalid");
+  writeFileSync(join(project, "index.html"), "<h1>Lemon Stand</h1>\n<p>Fresh lemonade every day.</p>\n");
+  const others = git("status", "--porcelain").split("\n").filter((line) => line && !line.includes("index.html")).join("\n");
+  await page.click(`document.querySelector("#group-files")`);
+  must("the Git tab lists what changed", await page.waitFor(`[...document.querySelectorAll(".git-files li")].some((l) => l.textContent.includes("index.html"))`));
+  await page.click(`[...document.querySelectorAll(".git-files li button")].find((b) => b.textContent === "index.html")`);
+  check("a file shows how it changed", await page.waitFor(`document.querySelector(".git-change [data-sign=add]")?.textContent.includes("every day") && document.querySelector(".git-change [data-sign=remove]")?.textContent.includes("every weekend")`));
+  await page.click(`document.querySelector(".git-files > .check input")`);
+  check("a commit needs a file", await page.ev(`document.querySelectorAll(".git-files li input:checked").length === 0 || (document.querySelector(".git-files > .check input").click(), document.querySelectorAll(".git-files li input:checked").length === 0)`));
+  await page.click(`[...document.querySelectorAll(".git-files li")].find((l) => l.textContent.includes("index.html")).querySelector("input")`);
+  await page.type(`document.querySelector("#commit-message")`, "docs: open every day");
+  writeFileSync(join(shots, "5-git.png"), await page.screenshot());
+  await page.click(`document.querySelector(".git-commit button[type=submit]")`);
+  check("the commit is said", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("Committed in lemon-stand. Files: 1")`));
+  const commit = git("log", "-1", "--format=%an|%s", "--name-only").trim().split(/\n+/);
+  check("only the chosen file is in it, in the user's own name", commit.join() === "Lemon Owner|docs: open every day,index.html", commit.join());
+  check("the other changes are still there, unchosen", git("status", "--porcelain").trim() === others.trim());
+
+  // 6e. My PCs: off, with no key and no open port, until the user makes a key.
+  await page.click(`document.querySelector(".rail [data-page=pcs]")`);
+  check("the page asks for a key first", await page.waitFor(`!!document.querySelector(".key-ways") && !document.querySelector("#pcs-far")`));
+  const pcs = await page.invoke("pcs");
+  check("nothing is connected or shared before that", !pcs.on && !pcs.hasKey && pcs.linked.length === 0 && (await page.invoke("shared_projects")).length === 0, JSON.stringify(pcs));
+  writeFileSync(join(shots, "5-pcs.png"), await page.screenshot());
   await page.click(`document.querySelector(".rail [data-page=agents]")`);
   await page.sleep(800);
   writeFileSync(join(shots, "6-agents.png"), await page.screenshot());
@@ -790,7 +865,7 @@ try {
       await page.invoke("save_agent", { agent: { ...base, id: `scroll-${i}`, name: `Scroll ${String(i).padStart(2, "0")}`, builtIn: false }, create: true });
     }
     await page.ev(`location.reload(); 1`);
-    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000);
+    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000);
     await page.click(`document.querySelector(".rail [data-page=agents]")`);
     must("the long list scrolls", await page.waitFor(`(() => { const m = document.querySelector(".page-main"); return document.querySelectorAll(".agent-card[data-agent]").length >= 45 && m.scrollHeight > m.clientHeight + 200; })()`));
     const geo = await page.ev(`(() => { const m = document.querySelector(".page-main").getBoundingClientRect(); const c = document.querySelector(".agent-card[data-agent]").getBoundingClientRect(); return { x0: Math.round(c.left + 40), y0: Math.round(c.top + 4), x1: Math.round(c.left + 60), y1: Math.round(m.bottom - 12) }; })()`);
@@ -808,7 +883,7 @@ try {
     await page.ev(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); 1`);
     for (let i = 0; i < 30; i += 1) await page.invoke("delete_agent", { id: `scroll-${i}` });
     await page.ev(`location.reload(); 1`);
-    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000);
+    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000);
     await page.click(`document.querySelector(".rail [data-page=agents]")`);
     must("the extra agents are gone again", await page.waitFor(`document.querySelectorAll(".agent-card[data-agent]").length === 15`));
   }
@@ -844,10 +919,10 @@ try {
     const bars = [];
     for (const width of [866, 1024, 1280]) {
       await page.send("Emulation.setDeviceMetricsOverride", { width, height: 600, deviceScaleFactor: 1.25, mobile: false });
-      for (const name of ["agents", "teams", "settings"]) {
+      for (const name of ["agents", "teams", "accounts", "pcs", "settings"]) {
         await page.click(`document.querySelector(".rail [data-page=${name}]")`);
         await page.sleep(150);
-        const bar = await page.ev(`(() => { const m = document.querySelector(".page-main, .settings-body"); return m ? m.offsetHeight - m.clientHeight + Math.max(0, m.scrollWidth - m.clientWidth) : -1; })()`);
+        const bar = await page.ev(`(() => { const m = document.querySelector(".page-main, .settings-body, .accounts-page, .pcs-page"); return m ? m.offsetHeight - m.clientHeight + Math.max(0, m.scrollWidth - m.clientWidth) : -1; })()`);
         if (bar !== 0) bars.push(`${name}@${width}:${bar}`);
       }
     }
@@ -1002,7 +1077,7 @@ try {
     check("restore asks first and says what the backup holds", question, await page.ev(`document.querySelector("dialog[open]")?.textContent ?? ""`));
     await page.click(`document.querySelector("dialog[open] .dialog-actions button:last-child")`);
     await page.sleep(1500);
-    must("window reloaded after the restore", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000));
+    must("window reloaded after the restore", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000));
     const back = await page.invoke("list_workflows", { project });
     check("restore brought back the deleted workflow", back.length === 1 && back[0].id === kept.id);
     check("the replaced data was kept in backups/", readdirSync(join(temp, "data", "backups")).some((name) => name.startsWith("noah-before-restore-")));
@@ -1041,7 +1116,7 @@ try {
     await page.click(`document.querySelector(".rail [data-page=workspace]")`);
     await page.click(`document.querySelector(".project-bar .back")`).catch(() => {});
     await page.ev(`location.reload(); 1`);
-    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 7`, 30_000);
+    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000);
     await page.click(`document.querySelector(".project-bar .back")`).catch(() => {});
     must("Home lists both projects", await page.waitFor(`document.querySelectorAll(".project-cards [data-project]").length === 2`));
     const names = () => page.ev(`[...document.querySelectorAll(".project-card-title")].map((n) => n.textContent)`);
@@ -1080,16 +1155,6 @@ try {
       for (const result of results) check(...result);
       break;
     }
-    await page.ev(`(() => { const li = [...document.querySelectorAll(".project-cards [data-project]")].find((item) => item.textContent.includes("alpha-site")); li.querySelector("button").dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })); return 1; })()`);
-    check("Ctrl+click picks a project without opening it", await page.waitFor(`document.querySelectorAll(".project-cards [data-picked]").length === 1 && !!document.querySelector(".home .bulk-bar")`));
-    await page.button("Remove from AI Workspace", `document.querySelector(".bulk-bar")`);
-    await page.button("Remove from AI Workspace", `[...document.querySelectorAll("dialog")].find((d) => d.open)`);
-    check("the removed project leaves Home and its folder stays", await page.waitFor(`document.querySelectorAll(".project-cards [data-project]").length === 1`) && existsSync(second));
-    // The sidebar's Workspace always shows the projects, even from inside one.
-    await page.click(`document.querySelector(".project-card")`);
-    must("a project opens", await page.waitFor(`!!document.querySelector(".workspace") && !document.querySelector(".home")`));
-    await page.click(`document.querySelector(".rail [data-page=workspace]")`);
-    check("the sidebar's Workspace goes back to the list of projects", await page.waitFor(`!!document.querySelector(".home") && !document.querySelector(".workspace")`));
     // Grid or list, remembered.
     check("projects show as a grid first", await page.ev(`document.querySelector(".project-cards").dataset.view === "grid"`));
     await page.click(`document.querySelector(".view-toggle button[title='List view']")`);
@@ -1109,6 +1174,17 @@ try {
       }
       return true;
     })()`));
+    await page.ev(`(() => { const li = [...document.querySelectorAll(".project-cards [data-project]")].find((item) => item.textContent.includes("alpha-site")); li.querySelector("button").dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })); return 1; })()`);
+    check("Ctrl+click picks a project without opening it", await page.waitFor(`document.querySelectorAll(".project-cards [data-picked]").length === 1 && !!document.querySelector(".home .bulk-bar")`));
+    await page.button("Remove from AI Workspace", `document.querySelector(".bulk-bar")`);
+    await page.button("Remove from AI Workspace", `[...document.querySelectorAll("dialog")].find((d) => d.open)`);
+    check("the removed project leaves Home and its folder stays", await page.waitFor(`document.querySelectorAll(".project-cards [data-project]").length === 1`) && existsSync(second));
+    check("one project needs no search or sorting", await page.ev(`!document.querySelector(".home .agent-toolbar")`));
+    // The sidebar's Workspace always shows the projects, even from inside one.
+    await page.click(`document.querySelector(".project-card")`);
+    must("a project opens", await page.waitFor(`!!document.querySelector(".workspace") && !document.querySelector(".home")`));
+    await page.click(`document.querySelector(".rail [data-page=workspace]")`);
+    check("the sidebar's Workspace goes back to the list of projects", await page.waitFor(`!!document.querySelector(".home") && !document.querySelector(".workspace")`));
     // Rename: the folder keeps its name, Home and the project bar use the new one; an empty name goes back.
     const card = `document.querySelector(".project-cards [data-project]")`;
     await page.click(`${card}.querySelector("button[title=Rename]")`);
@@ -1149,7 +1225,9 @@ try {
 } catch (error) {
   failures++;
   console.log(`FAIL ${error.message}`);
-  if (page) writeFileSync(join(shots, "failure.png"), await page.screenshot().catch(() => Buffer.alloc(0)));
+  // A window that is gone never answers.
+  const nothing = new Promise((r) => setTimeout(() => r(Buffer.alloc(0)), 5_000));
+  if (page) writeFileSync(join(shots, "failure.png"), await Promise.race([page.screenshot().catch(() => Buffer.alloc(0)), nothing]));
 } finally {
   close();
 }
