@@ -298,7 +298,7 @@ select:disabled {
 }
 
 .segmented button {
-  min-height: 28px;
+  min-height: 32px;
   background: transparent;
   border-color: transparent;
   border-radius: var(--r-md);
@@ -2062,6 +2062,7 @@ select:disabled {
 
 .form-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 5px;
   min-width: 0;
@@ -2084,6 +2085,11 @@ select:disabled {
 
 .form-row > legend {
   margin-bottom: 5px;
+}
+
+.inline-icon > svg,
+.input-with-button > button {
+  flex: none;
 }
 
 .input-with-button {
@@ -2195,7 +2201,7 @@ select:disabled {
   gap: 6px 12px;
 }
 
-.cli-head h3 {
+.cli-head h2 {
   font-size: var(--fs-md);
 }
 
@@ -2266,7 +2272,7 @@ select:disabled {
   margin-top: 28px;
 }
 
-.backup-order h3 {
+.backup-order h2 {
   margin: 0;
   font-size: var(--fs-md);
 }
@@ -2995,7 +3001,7 @@ tbody th {
   border-radius: var(--r-lg);
 }
 
-.wf-check h3 {
+.wf-check h2 {
   margin: 0 0 6px;
   font-size: var(--fs-base);
   color: var(--warning);
@@ -3005,7 +3011,7 @@ tbody th {
   background: var(--success-bg);
 }
 
-.wf-check[data-ready] h3 {
+.wf-check[data-ready] h2 {
   color: var(--success);
 }
 
@@ -3188,6 +3194,11 @@ tbody th {
 .agent-col {
   font-size: var(--fs-sm);
   color: var(--text-2);
+}
+
+.agent-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .agent-col .tag {
@@ -3584,7 +3595,7 @@ tbody th {
 }
 
 .segmented button {
-  min-height: 28px;
+  min-height: 32px;
   padding: 0 12px;
   font-size: var(--fs-sm);
   background: transparent;
@@ -4090,6 +4101,10 @@ fieldset {
   max-width: 320px;
 }
 
+.input-with-button .ui-select {
+  min-width: 0;
+}
+
 .input-with-button .ui-select,
 .tool-field .ui-select,
 .ui-select:has(.add-agent) {
@@ -4260,7 +4275,22 @@ button {
   .rail button[aria-current="page"],
   .tabs button[aria-selected="true"],
   .segmented button:is([aria-pressed="true"], [aria-selected="true"]) {
+    color: HighlightText;
+    background: Highlight;
     border-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .rail button[aria-current="page"] svg {
+    color: inherit;
+  }
+
+  /* A chart is read by its colours, so it keeps them. */
+  .token-day b,
+  .token-folders b,
+  .token-legend span::before,
+  .token-tip span::before {
+    forced-color-adjust: none;
   }
 
   .switch input:checked {

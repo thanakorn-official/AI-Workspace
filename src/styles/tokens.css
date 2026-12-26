@@ -53,13 +53,13 @@
   --r-lg: 14px;
   --r-full: 999px;
 
-  /* One type scale: 11 / 12 / 13 / 14 / 16 / 20. */
-  --fs-xs: 11px;
-  --fs-sm: 12px;
-  --fs-base: 13px;
-  --fs-md: 14px;
-  --fs-lg: 16px;
-  --fs-xl: 20px;
+  /* One type scale: 12.5 / 13.5 / 14.5 / 15.5 / 17 / 21, as in the other programs. */
+  --fs-xs: 12.5px;
+  --fs-sm: 13.5px;
+  --fs-base: 14.5px;
+  --fs-md: 15.5px;
+  --fs-lg: 17px;
+  --fs-xl: 21px;
 
   --h-sm: 28px;
   --h-md: 32px;

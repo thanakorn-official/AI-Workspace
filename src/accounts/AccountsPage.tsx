@@ -88,7 +88,7 @@ function Accounts({ status, onChanged, onSignIn }: { status: ProviderStatus; onC
         <button type="button" className={status.signIn?.signedIn === true ? undefined : "button-primary"} onClick={() => void signIn()}><LogIn size={15} aria-hidden="true" />{t("accounts.signIn")}</button>
         <button type="button" onClick={() => void change(() => api.addAccount(status.provider))} disabled={list.accounts.length >= 8}><Plus size={15} aria-hidden="true" />{t("accounts.add")}</button>
         {list.activeId !== "default" && (
-          <button type="button" className="button-danger" onClick={() => setRemoving(true)}><Trash2 size={15} aria-hidden="true" />{t("accounts.remove")}</button>
+          <button type="button" className="button-danger-quiet" onClick={() => setRemoving(true)}><Trash2 size={15} aria-hidden="true" />{t("accounts.remove")}</button>
         )}
       </div>
       <p className="hint">{t("accounts.hint")}</p>
@@ -138,7 +138,7 @@ function BackupOrder() {
   };
   return (
     <section aria-labelledby="section-backup" className="backup-order">
-      <h3 id="section-backup">{t("backup.title")}</h3>
+      <h2 id="section-backup">{t("backup.title")}</h2>
       <p className="hint">{t("backup.intro")}</p>
       {order.length === 0 && <p className="hint">{t("backup.empty")}</p>}
       <ol className="backup-list">
@@ -220,7 +220,7 @@ function CliCard({ status, onChanged, onSignIn }: { status: ProviderStatus; onCh
       <header className="cli-head">
         <ProviderIcon provider={status.provider} size={28} />
         <div>
-          <h3 id={`cli-${status.provider}`}>{providerName(status.provider)}</h3>
+          <h2 id={`cli-${status.provider}`}>{providerName(status.provider)}</h2>
           {status.install ? <p className="hint mono">{t("cli.version", { version: status.install.version })}</p> : <p className="hint">{t("cli.missingHint")}</p>}
         </div>
         <span className="chip" data-tone={tone}><span className="chip-dot" aria-hidden="true" />{state}</span>

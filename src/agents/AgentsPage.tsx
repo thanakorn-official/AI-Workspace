@@ -36,7 +36,7 @@ function AgentCard({ agent: own, team, selected, picked, orchestrator = false, o
           <span className="agent-role">{orchestrator ? t("agents.orchestratorRole") : roleLabel(agent.specialty)}</span>
         </span>
         <span className="agent-col agent-col-team">{team}</span>
-        <span className="agent-col agent-col-cli inline-icon"><ProviderIcon provider={agent.providerId} />{own.followOrchestrator && !orchestrator ? t("agents.follow") : `${providerName(agent.providerId)} · ${modelLabel(agent.modelId)}`}</span>
+        <span className="agent-col agent-col-cli inline-icon"><ProviderIcon provider={agent.providerId} /><span className="agent-model" title={`${providerName(agent.providerId)} · ${modelLabel(agent.modelId)}`}>{own.followOrchestrator && !orchestrator ? t("agents.follow") : agent.modelId === "auto" ? `${providerName(agent.providerId)} · ${modelLabel(agent.modelId)}` : modelLabel(agent.modelId)}</span></span>
         <span className="agent-col agent-col-mode">{orchestrator ? "—" : t(`output.${agent.outputKind}`)}</span>
       </button>
     </li>

@@ -85,7 +85,7 @@ function TeamEditor({ saved, draft, agents, onDraft, onSave, onDelete }: { saved
         <input className="team-name" aria-label={t("team.name")} maxLength={80} readOnly={draft.builtIn} value={draft.name} onChange={(event) => onDraft({ ...draft, name: event.target.value })} />
         {draft.builtIn ? <span className="tag">{t("team.builtIn")}</span> : <Switch checked={draft.enabled} label={t("team.enabled", { name: draft.name })} onChange={(enabled) => onDraft({ ...draft, enabled })} />}
         <button type="button" className="button-primary" disabled={!dirty || draft.name.trim() === ""} onClick={onSave}><Save size={15} aria-hidden="true" />{t("team.save")}</button>
-        {saved && !draft.builtIn && <button type="button" className="button-danger" onClick={onDelete}><Trash2 size={15} aria-hidden="true" />{t("team.delete")}</button>}
+        {saved && !draft.builtIn && <button type="button" className="button-danger-quiet" onClick={onDelete}><Trash2 size={15} aria-hidden="true" />{t("team.delete")}</button>}
       </header>
       {dirty && <p className="hint" role="status">{t("team.unsaved")}</p>}
       <div className="team-field">
@@ -93,7 +93,7 @@ function TeamEditor({ saved, draft, agents, onDraft, onSave, onDelete }: { saved
         <textarea id={descriptionId} rows={2} maxLength={500} placeholder={t("team.descriptionHint")} value={draft.description} onChange={(event) => onDraft({ ...draft, description: event.target.value })} />
         <p className="hint">{t("team.descriptionAbout")}</p>
       </div>
-      <h3 className="team-members-title">{t("team.members", { count })}</h3>
+      <h2 className="team-members-title">{t("team.members", { count })}</h2>
       <LevelsEditor agents={agents} levels={draft.levels} onChange={(levels) => onDraft({ ...draft, levels })} />
     </div>
   );

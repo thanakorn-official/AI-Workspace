@@ -433,7 +433,7 @@ export function WorkflowEditor({ initial, isNew, onClose }: Props) {
           <p className="hint wf-help">{t("wf.canvasHelp")}</p>
         )}
         <section className="wf-check" aria-live="polite" data-ready={issues !== null && issues.length === 0 ? "" : undefined}>
-          <h3>{issues === null ? t("wf.check") : issues.length === 0 ? t("wf.ready") : t("wf.issuesTitle")}</h3>
+          <h2>{issues === null ? t("wf.check") : issues.length === 0 ? t("wf.ready") : t("wf.issuesTitle")}</h2>
           {issues !== null && issues.length === 0 && <p className="hint">{dirty ? t("wf.readyUnsaved") : t("wf.readyBody")}</p>}
           {issues !== null && issues.length > 0 && (
             <ul>
