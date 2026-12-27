@@ -24,7 +24,6 @@ use noah_gitops::Git;
 use noah_kit::selfupdate::{self, SelfUpdate};
 use noah_store::{ImportReport, LegacySources, ProjectRow, Store, import_legacy};
 use serde::Serialize;
-use std::net::SocketAddrV4;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -37,8 +36,6 @@ pub const ENGINE_EVENT: &str = "noah://engine";
 const DATA_DIR_VAR: &str = "NOAH_DATA_DIR";
 /// Gives the CLIs another home folder (used by the end-to-end test).
 const CLI_HOME_VAR: &str = "NOAH_CLI_HOME";
-/// Lets two windows on one PC stand in for two PCs (used by the end-to-end test of My PCs).
-const PCS_AT_VAR: &str = "NOAH_PCS_AT";
 /// Sent when a run stops with an error before it could record one itself.
 pub const RUN_ERROR_EVENT: &str = "noah://run-error";
 
@@ -219,14 +216,6 @@ fn test_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Where a window that stands in for a PC listens, such as 127.0.0.2:5000. Only an address that
-/// nothing outside this PC can reach counts.
-fn test_address() -> Option<SocketAddrV4> {
-    test_dir()?;
-    let at: SocketAddrV4 = std::env::var(PCS_AT_VAR).ok()?.parse().ok()?;
-    at.ip().is_loopback().then_some(at)
-}
-
 /// Opens the window. AI Workspace that starts right after it was stopped can find the old window's
 /// WebView2 still closing, which refuses a new one ("The requested resource is in use"), so a
 /// refusal is tried again for a while before it counts.
@@ -325,7 +314,7 @@ pub fn run() {
             }
             app.manage(AppState {
                 store,
-                pcs: pcs::PcsState::load(&data_dir),
+                pcs: pcs::PcsState::default(),
                 data_dir,
                 legacy,
                 git,
@@ -336,7 +325,7 @@ pub fn run() {
                 reading_tokens: Mutex::default(),
                 source_env,
             });
-            // On a thread of its own: the window does not wait for the network.
+            // On a thread of its own: the window does not wait for Cast.
             let handle = app.handle().clone();
             std::thread::spawn(move || pcs::connect(&handle));
             if test_dir().is_none() {
@@ -372,12 +361,6 @@ pub fn run() {
             setup::save_project_setup,
             setup::account_choices,
             pcs::pcs,
-            pcs::connect_pcs,
-            pcs::new_pcs_key,
-            pcs::enter_pcs_key,
-            pcs::use_multi_desk_key,
-            pcs::show_pcs_key,
-            pcs::save_pc_addresses,
             pcs::far_projects,
             pcs::share_project,
             pcs::shared_projects,

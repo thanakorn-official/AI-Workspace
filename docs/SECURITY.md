@@ -28,7 +28,7 @@ after hash checks. The product owner chose the change.
 - It can ask Rust to open NOAH or its Chat, and nothing else: the two programs are looked for where
   their installers put them, and otherwise NOAH's download page, one fixed address, opens in the browser.
 - The program itself connects to one place on the internet, GitHub, for updates of AI Workspace. It talks
-  to the user's other PCs only after the user made or entered a key (see [Other PCs](#other-pcs)).
+  to the user's other PCs only after the user connected them in Cast and ticked a project (see [Other PCs](#other-pcs)).
 - Files for backup, restore and export are chosen in the system's own dialogs, which run in Rust.
   The window cannot name a file to write or restore. A restore uses the file chosen in that dialog
   and inspected, after the user confirms.
@@ -118,15 +118,16 @@ permissions and can reach files outside the project; only the prompt asks it to 
 
 ## Other PCs
 
-Off until the user makes a key, enters one from another PC, or uses the one Multi-Desk has on this PC.
-Until then no port is open.
+Cast connects the PCs. AI Workspace has no key and listens only inside this PC (`127.0.0.1`), where a
+caller has to know a secret that Cast makes anew each time it starts and that Windows seals for this user.
 
-- **The key is the whole lock.** Every connection is encrypted and both sides prove that they have the key
-  (Noise, `NNpsk0_25519_ChaChaPoly_BLAKE2s`). Without it a PC cannot learn a project's name. Whoever has
-  it can read every shared project, so it is for the user's own PCs only.
-- **Where the key is.** In `<data>\pcs.json`, sealed with Windows' own protection for this user (DPAPI). It is
-  not in the database, so not in backups or exports, and never in a log or event. It goes to the window
-  only when the user presses Show key or Copy key; that is the one secret the window can ever get.
+- **What keeps others out** is Cast's key: every connection between PCs is encrypted and both sides prove
+  that they have it (Noise, `NNpsk0_25519_ChaChaPoly_BLAKE2s`). Whoever has the key can read every shared
+  project, so it is for the user's own PCs only.
+- **Rights.** In Cast each PC says which of the others may use its projects. All PCs share one key, so this
+  keeps mistakes out, not somebody who has the key and pretends to be another PC. Changing the key does.
+- **Before 2.4** AI Workspace had a key of its own in `<data>\pcs.json`. That file is removed at the first
+  start. If the connection was off then, no project stays shared.
 - **Read only.** The other PC can ask which projects are shared, how one stands, and for its files. No
   question makes this PC write a file, start an agent or run a command.
 - **Only ticked projects** are visible, and files that `.gitignore` excludes, such as `.env`, are never
@@ -136,8 +137,8 @@ Until then no port is open.
   filters stay off. Nothing that arrives is run; an agent that reads it treats it like the rest of the
   project.
 - **Limits.** Questions and answers are capped, at most 12 are answered at once, and a silent connection is
-  closed. Windows asks once whether AI Workspace may be reached on the network.
-- Changing the key on one PC cuts it off from the others. Copies they already have stay theirs.
+  closed.
+- Taking a right back, or changing the key, takes effect at once. Copies the others already have stay theirs.
 
 ## Data
 

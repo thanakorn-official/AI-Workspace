@@ -14,7 +14,7 @@ export type SyncState = "off" | "private" | "alone" | "news" | "same" | "ours" |
 
 export function syncState(pcs: Pcs | null, sharing: ProjectSharing | null): SyncState | null {
   if (!pcs) return null;
-  if (!pcs.on) return "off";
+  if (pcs.cast !== "on") return "off";
   if (!sharing) return null;
   if (!sharing.shared) return "private";
   if (sharing.pcs.length === 0) return "alone";

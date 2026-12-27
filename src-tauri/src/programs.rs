@@ -1,5 +1,5 @@
 //! Opens the NOAH programs that do what AI Workspace leaves to them: NOAH connects AI providers and
-//! installs programs, and Chat answers questions that belong to no project.
+//! installs programs, Chat answers questions that belong to no project, and Cast connects PCs.
 
 use crate::{CommandError, CommandResult};
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,7 @@ const NOAH_PAGE: &str = "https://github.com/thanakorn-official/NOAH/releases/lat
 pub enum NoahProgram {
     Noah,
     Chat,
+    Cast,
 }
 
 /// What was opened, so the window can say what is left to do.
@@ -30,6 +31,20 @@ pub enum Opened {
     Page,
 }
 
+fn cast(local: &Path) -> PathBuf {
+    // Its folder keeps the name it had before 0.5.
+    local.join("Programs").join("CastNoah").join("castnoah.exe")
+}
+
+fn local() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA").filter(|local| !local.is_empty());
+    local.map(PathBuf::from)
+}
+
+pub fn cast_is_installed() -> bool {
+    local().is_some_and(|local| cast(&local).is_file())
+}
+
 /// Where the installers put the programs, below the user's local application data.
 fn find(local: &Path, program: NoahProgram) -> Option<(Opened, PathBuf)> {
     let noah = local.join("NOAH").join("noah-hub.exe");
@@ -39,6 +54,7 @@ fn find(local: &Path, program: NoahProgram) -> Option<(Opened, PathBuf)> {
     let (asked, instead) = match program {
         NoahProgram::Noah => (Some(noah), None),
         NoahProgram::Chat => (chat, Some(noah)),
+        NoahProgram::Cast => (Some(cast(local)), Some(noah)),
     };
     if let Some(exe) = asked.filter(|exe| exe.is_file()) {
         return Some((Opened::Program, exe));
@@ -50,9 +66,7 @@ fn find(local: &Path, program: NoahProgram) -> Option<(Opened, PathBuf)> {
 
 #[tauri::command(async)]
 pub fn open_noah_program(program: NoahProgram) -> CommandResult<Opened> {
-    let found = std::env::var_os("LOCALAPPDATA")
-        .filter(|local| !local.is_empty())
-        .and_then(|local| find(Path::new(&local), program));
+    let found = local().and_then(|local| find(&local, program));
     let (opened, mut command) = match found {
         Some((opened, exe)) => (opened, Command::new(exe)),
         None => {
@@ -72,7 +86,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chat_opens_itself_or_noah_which_can_install_it() {
+    fn a_program_opens_itself_or_noah_which_can_install_it() {
         let folder = tempfile::tempdir().unwrap();
         let local = folder.path();
         assert_eq!(find(local, NoahProgram::Chat), None);
@@ -88,6 +102,10 @@ mod tests {
         let found = |program| find(local, program).unwrap();
         assert_eq!(found(NoahProgram::Chat), (Opened::Noah, noah.clone()));
         assert_eq!(found(NoahProgram::Noah), (Opened::Program, noah));
+
+        assert_eq!(found(NoahProgram::Cast).0, Opened::Noah);
+        let cast = put("Programs/CastNoah", "castnoah.exe");
+        assert_eq!(found(NoahProgram::Cast), (Opened::Program, cast));
 
         let chat = put("NOAH Chat", "noah-chat.exe");
         assert_eq!(found(NoahProgram::Chat), (Opened::Program, chat));

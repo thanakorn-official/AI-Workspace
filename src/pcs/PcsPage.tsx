@@ -1,114 +1,48 @@
-/** The user's PCs: connect them with one key, and bring projects over from each other. */
-import { ArrowDownToLine, Copy, Eye, KeyRound, Laptop, Link2, Plus, RefreshCw, X } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+/** The user's PCs, which Cast connects: what each shares, and bringing projects over from each other. */
+import { ArrowDownToLine, ExternalLink, Laptop, Link2, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
+import type { CastNow } from "../bindings/CastNow";
 import type { FarProjectRow } from "../bindings/FarProjectRow";
-import { t } from "../i18n";
+import type { FarProjects as Far } from "../bindings/FarProjects";
+import type { LinkedPc } from "../bindings/LinkedPc";
+import { t, type MessageKey } from "../i18n";
 import { rustText } from "../i18n/rust-text";
-import { attempt, changePcs, joinProject, notify, openProject, pullProject, shareProject, takeProject, useStore, NONE } from "../state/store";
+import { attempt, joinProject, openNoahProgram, openProject, pullProject, shareProject, takeProject, useStore, NONE } from "../state/store";
 import { projectName } from "../workspace/Home";
 
-/** The three ways to get a key. A key that is there already on this PC is the shortest. */
-function GetKey({ again, onDone }: { again: boolean; onDone: () => void }) {
-  const multiDesk = useStore((state) => state.pcs?.multiDesk ?? false);
-  const [typed, setTyped] = useState("");
-  const [busy, setBusy] = useState(false);
-  const run = async (work: () => ReturnType<typeof api.pcs>) => {
-    setBusy(true);
-    if (await changePcs(work)) onDone();
-    setBusy(false);
-  };
-  const enter = (event: FormEvent) => {
-    event.preventDefault();
-    void run(() => api.enterPcsKey(typed));
-  };
-  return (
-    <div className="key-ways">
-      {multiDesk && (
-        <button type="button" className="button-primary" disabled={busy} onClick={() => void run(() => api.useMultiDeskKey())}><KeyRound size={15} aria-hidden="true" />{t("pcs.useMultiDesk")}</button>
-      )}
-      <button type="button" className={multiDesk || again ? undefined : "button-primary"} disabled={busy} onClick={() => void run(() => api.newPcsKey())}><Plus size={15} aria-hidden="true" />{t("pcs.newKey")}</button>
-      <form onSubmit={enter}>
-        <input value={typed} aria-label={t("pcs.enterKey")} placeholder={t("pcs.enterKey")} spellCheck={false} autoComplete="off" onChange={(event) => setTyped(event.target.value)} />
-        <button type="submit" disabled={busy || typed.trim() === ""}>{t("pcs.useKey")}</button>
-      </form>
-      {again && <button type="button" onClick={onDone}>{t("common.cancel")}</button>}
-    </div>
-  );
-}
+/** What to do about Cast, which holds the key, the addresses and what each PC may do. */
+const CAST_HINT: Record<CastNow, MessageKey> = {
+  missing: "pcs.castMissing",
+  closed: "pcs.castClosed",
+  off: "pcs.castOff",
+  noKey: "pcs.castNoKey",
+  stuck: "pcs.castStuck",
+  on: "pcs.castOn",
+};
 
 function ThisPc() {
   const pcs = useStore((state) => state.pcs);
-  const [key, setKey] = useState<string | null>(null);
-  const [changing, setChanging] = useState(false);
-  const [busy, setBusy] = useState(false);
   if (!pcs) return <p className="hint">{t("common.loading")}</p>;
-  const connect = async (on: boolean) => {
-    setBusy(true);
-    await changePcs(() => api.connectPcs(on));
-    setBusy(false);
-  };
-  const copy = async () => {
-    const text = key ?? (await attempt(() => api.showPcsKey()));
-    if (!text) return;
-    await navigator.clipboard.writeText(text);
-    notify("info", t("pcs.copied"));
-  };
+  const { cast, name } = pcs;
   return (
-    <section aria-labelledby="pcs-this" className="pcs-section">
+    <section aria-labelledby="pcs-this" className="pcs-section" data-cast={cast}>
       <header className="section-head">
         <div>
-          <h2 id="pcs-this">{t("pcs.this", { name: pcs.name })}</h2>
-          <p className="hint">{t(pcs.hasKey ? "pcs.keyHint" : "pcs.start")}</p>
+          <h2 id="pcs-this">{t("pcs.this", { name })}</h2>
+          <p className={cast === "stuck" ? "inline-alert" : "hint"} role={cast === "stuck" ? "alert" : undefined}>{t(CAST_HINT[cast])}</p>
         </div>
-        {pcs.hasKey && (
-          <label className="check">
-            <input type="checkbox" checked={pcs.on} disabled={busy} onChange={(event) => void connect(event.target.checked)} />
-            {t("pcs.on")}
-          </label>
-        )}
+        <button type="button" className={cast === "on" ? undefined : "button-primary"} onClick={() => void openNoahProgram("cast")}><ExternalLink size={15} aria-hidden="true" />{t(cast === "missing" ? "pcs.getCast" : "pcs.openCast")}</button>
       </header>
-      {pcs.problem && <p className="inline-alert" role="alert">{rustText(pcs.problem)}</p>}
-      {pcs.hasKey && !changing && (
-        <div className="cli-actions">
-          {key && <code className="pcs-key">{key}</code>}
-          <button type="button" onClick={() => void copy()}><Copy size={15} aria-hidden="true" />{t("pcs.copyKey")}</button>
-          {!key && <button type="button" onClick={() => void attempt(() => api.showPcsKey()).then((text) => text && setKey(text))}><Eye size={15} aria-hidden="true" />{t("pcs.showKey")}</button>}
-          <button type="button" onClick={() => { setKey(null); setChanging(true); }}><KeyRound size={15} aria-hidden="true" />{t("pcs.changeKey")}</button>
-        </div>
-      )}
-      {(!pcs.hasKey || changing) && <GetKey again={changing} onDone={() => setChanging(false)} />}
     </section>
   );
 }
 
-/** PCs behind a VPN are not found by themselves; one of the two needs the other's address. */
-function Addresses() {
-  const saved = useStore((state) => state.pcs?.addresses ?? NONE);
-  const [typed, setTyped] = useState("");
-  const save = (addresses: string[]) => changePcs(() => api.savePcAddresses(addresses));
-  const add = async (event: FormEvent) => {
-    event.preventDefault();
-    if (typed.trim() !== "" && (await save([...saved, typed]))) setTyped("");
-  };
-  return (
-    <details className="pcs-addresses" open={saved.length > 0 || undefined}>
-      <summary>{t("pcs.addresses")}</summary>
-      <p className="hint">{t("pcs.addressesHint")}</p>
-      <ul>
-        {saved.map((address) => (
-          <li key={address} className="tag">
-            {address}
-            <button type="button" className="link" aria-label={t("pcs.removeAddress", { address })} onClick={() => void save(saved.filter((other) => other !== address))}><X size={12} aria-hidden="true" /></button>
-          </li>
-        ))}
-      </ul>
-      <form onSubmit={(event) => void add(event)}>
-        <input value={typed} aria-label={t("pcs.address")} placeholder={t("pcs.address")} spellCheck={false} onChange={(event) => setTyped(event.target.value)} />
-        <button type="submit" disabled={typed.trim() === ""}>{t("pcs.addAddress")}</button>
-      </form>
-    </details>
-  );
+/** What stands in the way between this PC and that one, if anything does. */
+function between({ pc, lets, allowed }: LinkedPc): string | null {
+  if (lets === null) return t("pcs.oldCast", { pc: pc.name });
+  if (!lets) return t("pcs.notLet", { pc: pc.name });
+  return allowed ? null : t("pcs.notAllowed", { pc: pc.name });
 }
 
 function Linked() {
@@ -118,35 +52,40 @@ function Linked() {
       <header className="section-head"><h2 id="pcs-linked">{t("pcs.linked")}</h2></header>
       {linked.length === 0 && <p className="hint">{t("pcs.nobody")}</p>}
       <ul className="pcs-list">
-        {linked.map((pc) => (
-          <li key={pc.id}>
-            <Laptop size={18} aria-hidden="true" />
-            <strong>{pc.name}</strong>
-            <span className="hint mono">{pc.address}</span>
-          </li>
-        ))}
+        {linked.map((one) => {
+          const why = between(one);
+          return (
+            <li key={one.pc.id}>
+              <Laptop size={18} aria-hidden="true" />
+              <div className="pcs-project">
+                <strong>{one.pc.name}</strong>
+                {why && <span className="hint">{why}</span>}
+              </div>
+              <span className="hint mono">{one.pc.address}</span>
+            </li>
+          );
+        })}
       </ul>
-      <Addresses />
     </section>
   );
 }
 
 /** What the other PCs share: each project once, whichever PCs have it. */
 function FarProjects() {
-  const linked = useStore((state) => state.pcs?.linked.map((pc) => pc.id).join() ?? "");
+  const linked = useStore((state) => state.pcs?.linked.map((one) => `${one.pc.id}${one.lets}`).join() ?? "");
   const projects = useStore((state) => state.overview?.projects ?? NONE);
   const pulling = useStore((state) => state.pulling);
-  const [rows, setRows] = useState<FarProjectRow[] | null>(null);
+  const [found, setFound] = useState<Far | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const load = async () => {
-    const found = await attempt(() => api.farProjects());
-    if (found) setRows(found);
+    const far = await attempt(() => api.farProjects());
+    if (far) setFound(far);
   };
   useEffect(() => {
     void load();
   }, [linked]);
   const byId = new Map<string, FarProjectRow[]>();
-  for (const row of rows ?? []) byId.set(row.id, [...(byId.get(row.id) ?? []), row]);
+  for (const row of found?.projects ?? []) byId.set(row.id, [...(byId.get(row.id) ?? []), row]);
   const here = [...byId.values()].flatMap(([row]) => (row?.here ? [row.here] : []));
   const busy = pulling || working !== null;
   const run = async (id: string, work: () => Promise<unknown>) => {
@@ -171,8 +110,9 @@ function FarProjects() {
           {here.length > 1 && <button type="button" className="button-primary" disabled={busy} onClick={() => void pullAll()}><ArrowDownToLine size={15} aria-hidden="true" />{working === "*" ? t("sync.pulling") : t("pcs.pullAll", { count: here.length })}</button>}
         </div>
       </header>
-      {rows === null && linked !== "" && <p className="hint">{t("common.loading")}</p>}
-      {(linked === "" || rows?.length === 0) && <p className="hint">{t("pcs.farNone")}</p>}
+      {found === null && linked !== "" && <p className="hint">{t("common.loading")}</p>}
+      {(linked === "" || found?.projects.length === 0) && <p className="hint">{t("pcs.farNone")}</p>}
+      {linked !== "" && found?.problems.map(({ pc, why }) => <p key={pc} className="hint" data-far-problem={pc}>{`${pc}: ${rustText(why)}`}</p>)}
       <ul className="pcs-list">
         {[...byId.entries()].map(([id, list]) => {
           const row = list[0]!;
@@ -241,7 +181,7 @@ function MyProjects() {
 }
 
 export function PcsPage() {
-  const on = useStore((state) => state.pcs?.on ?? false);
+  const on = useStore((state) => state.pcs?.cast === "on");
   return (
     <div className="page pcs-page">
       <header className="page-head">

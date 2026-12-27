@@ -1,108 +1,59 @@
-//! An encrypted connection between two PCs that have the same key: Noise's NNpsk0 pattern, which
-//! also makes new keys for each connection. Without the key it does not come about.
+//! Whole messages on a connection that Cast made to AI Workspace on another PC. Cast has encrypted it
+//! and has asked whether the two PCs let each other do this.
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
-use snow::{Builder, TransportState};
-
-const PATTERN: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
-const PROLOGUE: &[u8] = b"ai workspace projects 1";
-const TAG: usize = 16;
-/// The most one encrypted message holds, and one byte that says whether more follows.
-const MOST: usize = 65_535 - TAG - 1;
-const GREETING: Duration = Duration::from_secs(5);
+/// The most one part holds, besides the byte that says whether more follows.
+const MOST: usize = 65_534;
+const GREETING: Duration = Duration::from_secs(10);
 /// Git can work for a while before it has something to send.
 const PATIENCE: Duration = Duration::from_secs(300);
 
 pub struct Link {
     stream: TcpStream,
-    state: TransportState,
-    sealed: Vec<u8>,
-    plain: Vec<u8>,
-}
-
-fn broken(error: snow::Error) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
-}
-
-fn write_frame(stream: &mut TcpStream, frame: &[u8]) -> io::Result<()> {
-    stream.write_all(&(frame.len() as u16).to_be_bytes())?;
-    stream.write_all(frame)
-}
-
-fn read_frame(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> io::Result<()> {
-    let mut length = [0; 2];
-    stream.read_exact(&mut length)?;
-    buffer.resize(u16::from_be_bytes(length).into(), 0);
-    stream.read_exact(buffer)
+    /// One part, after its first byte.
+    part: Vec<u8>,
 }
 
 impl Link {
-    /// `calls` is whether this PC began the connection. The PC that answers knows the other one has
-    /// the key only once it has read a message: what came before may be a recording.
-    pub fn open(mut stream: TcpStream, secret: &[u8; 32], calls: bool) -> io::Result<Link> {
+    pub fn new(stream: TcpStream) -> io::Result<Link> {
+        stream.set_nonblocking(false)?;
         stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(GREETING))?;
         stream.set_write_timeout(Some(GREETING))?;
-        let params = PATTERN.parse().map_err(broken)?;
-        let builder = Builder::new(params).prologue(PROLOGUE).map_err(broken)?;
-        let builder = builder.psk(0, secret).map_err(broken)?;
-        let mut state = if calls {
-            builder.build_initiator()
-        } else {
-            builder.build_responder()
-        }
-        .map_err(broken)?;
-        let mut sealed = Vec::new();
-        let mut out = [0; 256];
-        for turn in [calls, !calls] {
-            if turn {
-                let length = state.write_message(&[], &mut out).map_err(broken)?;
-                write_frame(&mut stream, &out[..length])?;
-            } else {
-                read_frame(&mut stream, &mut sealed)?;
-                state.read_message(&sealed, &mut out).map_err(broken)?;
-            }
-        }
         Ok(Link {
             stream,
-            state: state.into_transport_mode().map_err(broken)?,
-            sealed,
-            plain: vec![0; MOST + TAG + 1],
+            part: Vec::new(),
         })
     }
 
-    /// After the other side is known to have the key.
+    /// Once the other side has begun to answer, or has asked something that makes sense.
     pub fn wait_longer(&self) -> io::Result<()> {
         self.stream.set_read_timeout(Some(PATIENCE))?;
         self.stream.set_write_timeout(Some(PATIENCE))
     }
 
     fn send_part(&mut self, bytes: &[u8], last: bool) -> io::Result<()> {
-        let mut plain = Vec::with_capacity(bytes.len() + 1);
-        plain.push(u8::from(last));
-        plain.extend(bytes);
-        self.sealed.resize(plain.len() + TAG, 0);
-        let length = self
-            .state
-            .write_message(&plain, &mut self.sealed)
-            .map_err(broken)?;
-        write_frame(&mut self.stream, &self.sealed[..length])
+        let mut frame = Vec::with_capacity(bytes.len() + 3);
+        frame.extend((bytes.len() as u16 + 1).to_be_bytes());
+        frame.push(u8::from(last));
+        frame.extend(bytes);
+        self.stream.write_all(&frame)
     }
 
-    /// The length of the part now in `plain`, which starts after its first byte.
-    fn receive_part(&mut self) -> io::Result<(usize, bool)> {
-        read_frame(&mut self.stream, &mut self.sealed)?;
-        let length = self
-            .state
-            .read_message(&self.sealed, &mut self.plain)
-            .map_err(broken)?;
-        match (length, self.plain[0]) {
-            (1.., last @ (0 | 1)) => Ok((length - 1, last == 1)),
-            _ => Err(io::ErrorKind::InvalidData.into()),
-        }
+    /// Reads the next part into `part`, and says whether it is the last one.
+    fn receive_part(&mut self) -> io::Result<bool> {
+        let mut head = [0; 3];
+        self.stream.read_exact(&mut head)?;
+        let length = u16::from_be_bytes([head[0], head[1]]);
+        let (1.., last @ (0 | 1)) = (length, head[2]) else {
+            return Err(io::ErrorKind::InvalidData.into());
+        };
+        self.part.resize(usize::from(length) - 1, 0);
+        self.stream.read_exact(&mut self.part)?;
+        Ok(last == 1)
     }
 
     /// One whole message.
@@ -193,11 +144,11 @@ impl Read for Receiver<'_> {
             if self.last {
                 return Ok(0);
             }
-            let (length, last) = self.link.receive_part()?;
-            (self.at, self.end, self.last) = (1, length + 1, last);
+            self.last = self.link.receive_part()?;
+            (self.at, self.end) = (0, self.link.part.len());
         }
         let length = buffer.len().min(self.end - self.at);
-        buffer[..length].copy_from_slice(&self.link.plain[self.at..self.at + length]);
+        buffer[..length].copy_from_slice(&self.link.part[self.at..self.at + length]);
         self.at += length;
         Ok(length)
     }
@@ -210,18 +161,16 @@ mod tests {
 
     use super::*;
 
-    fn pair(ours: [u8; 32], theirs: [u8; 32]) -> (io::Result<Link>, io::Result<Link>) {
+    fn pair() -> (Link, Link) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let to = listener.local_addr().unwrap();
-        let other = thread::spawn(move || Link::open(TcpStream::connect(to)?, &theirs, true));
-        let ours = Link::open(listener.accept().unwrap().0, &ours, false);
-        (ours, other.join().unwrap())
+        let there = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let here = listener.accept().unwrap().0;
+        (Link::new(here).unwrap(), Link::new(there).unwrap())
     }
 
     #[test]
     fn messages_of_any_length_arrive_whole_and_in_order() {
-        let (ours, theirs) = pair([7; 32], [7; 32]);
-        let (mut ours, mut theirs) = (ours.unwrap(), theirs.unwrap());
+        let (mut ours, mut theirs) = pair();
         let long: Vec<u8> = (0..MOST * 2 + 5).map(|n| (n % 251) as u8).collect();
         let sent = long.clone();
         let sender = thread::spawn(move || {
@@ -246,8 +195,12 @@ mod tests {
     }
 
     #[test]
-    fn another_key_gets_nowhere() {
-        let (ours, theirs) = pair([1; 32], [2; 32]);
-        assert!(ours.is_err() && theirs.is_err());
+    fn what_is_no_message_is_refused() {
+        for nonsense in [&b"\0\0\x01"[..], b"\0\x01\x02", b"GET / HTTP/1.1"] {
+            let (mut ours, mut theirs) = pair();
+            theirs.stream.write_all(nonsense).unwrap();
+            drop(theirs);
+            assert!(ours.receive(100).is_err());
+        }
     }
 }

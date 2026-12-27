@@ -433,7 +433,7 @@ try {
   await instruct(2, "E2E-STRICT-REVIEW Check the about page has a heading.");
   await instruct(5, "E2E-FIX Apply the review.");
   await page.type(`document.querySelector(".wf-name")`, "Build, check, fix");
-  check("workflow can run", await page.waitFor(`document.querySelector(".wf-check h3")?.textContent === "Ready to run"`));
+  check("workflow can run", await page.waitFor(`document.querySelector(".wf-check h2")?.textContent === "Ready to run"`));
   await page.button("Save");
   check("workflow saved", await page.waitFor(`!document.querySelector(".wf-toolbar .tag")`));
   const workflows = await page.invoke("list_workflows", { project });
@@ -719,7 +719,7 @@ try {
 
   // 6b. AI accounts: a second account for Claude Code, and a backup order.
   await page.click(`document.querySelector(".rail [data-page=accounts]")`);
-  const claudeCard = `[...document.querySelectorAll(".cli-card")].find((c) => c.querySelector("h3")?.textContent === "Claude Code")`;
+  const claudeCard = `[...document.querySelectorAll(".cli-card")].find((c) => c.querySelector("h2")?.textContent === "Claude Code")`;
   must("claude card has its accounts", await page.waitFor(`${claudeCard}?.querySelectorAll(".account input").length === 1`));
   await page.button("Add account", claudeCard);
   check("a second account is added and chosen", await page.waitFor(`${claudeCard}?.querySelectorAll(".account input").length === 2 && ${claudeCard}.querySelectorAll(".account input")[1].checked`));
@@ -782,9 +782,9 @@ try {
 
   // 6e. My PCs: off, with no key and no open port, until the user makes a key.
   await page.click(`document.querySelector(".rail [data-page=pcs]")`);
-  check("the page asks for a key first", await page.waitFor(`!!document.querySelector(".key-ways") && !document.querySelector("#pcs-far")`));
+  check("the page says that Cast is needed", await page.waitFor(`!!document.querySelector("[data-cast=missing]") && !document.querySelector("#pcs-far")`));
   const pcs = await page.invoke("pcs");
-  check("nothing is connected or shared before that", !pcs.on && !pcs.hasKey && pcs.linked.length === 0 && (await page.invoke("shared_projects")).length === 0, JSON.stringify(pcs));
+  check("nothing is connected or shared before that", pcs.cast === "missing" && pcs.linked.length === 0 && (await page.invoke("shared_projects")).length === 0, JSON.stringify(pcs));
   writeFileSync(join(shots, "5-pcs.png"), await page.screenshot());
   await page.click(`document.querySelector(".rail [data-page=agents]")`);
   await page.sleep(800);

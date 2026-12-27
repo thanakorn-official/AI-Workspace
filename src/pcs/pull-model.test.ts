@@ -4,7 +4,7 @@ import type { ProjectSharing } from "../bindings/ProjectSharing";
 import type { Standing } from "../bindings/Standing";
 import { namesOf, pullSummary, syncState } from "./pull-model";
 
-const pcs = (on: boolean): Pcs => ({ on, name: "DESK", hasKey: on, multiDesk: false, addresses: [], linked: [], problem: null });
+const pcs = (on: boolean): Pcs => ({ cast: on ? "on" : "closed", name: "DESK", linked: [] });
 const sharing = (...standings: Array<Standing | null>): ProjectSharing => ({
   shared: true,
   undoFrom: null,

@@ -6,7 +6,7 @@ import type { AgentPack } from "./bindings/AgentPack";
 import type { BackupInfo } from "./bindings/BackupInfo";
 import type { Change } from "./bindings/Change";
 import type { ChatMessage } from "./bindings/ChatMessage";
-import type { FarProjectRow } from "./bindings/FarProjectRow";
+import type { FarProjects } from "./bindings/FarProjects";
 import type { GroupPolicy } from "./bindings/GroupPolicy";
 import type { ImportReport } from "./bindings/ImportReport";
 import type { ModelInfo } from "./bindings/ModelInfo";
@@ -104,15 +104,9 @@ export const api = {
   /** `check` also asks each CLI whether the account is signed in, which takes a moment. */
   accountChoices: (check: boolean) => invoke<AccountChoice[]>("account_choices", { check }),
 
-  /** The user's PCs. The key never comes here, except with showPcsKey, when the user asks to see it. */
+  /** The user's PCs, as Cast on this one is connected to them. */
   pcs: () => invoke<Pcs>("pcs"),
-  connectPcs: (on: boolean) => invoke<Pcs>("connect_pcs", { on }),
-  newPcsKey: () => invoke<Pcs>("new_pcs_key"),
-  enterPcsKey: (key: string) => invoke<Pcs>("enter_pcs_key", { key }),
-  useMultiDeskKey: () => invoke<Pcs>("use_multi_desk_key"),
-  showPcsKey: () => invoke<string>("show_pcs_key"),
-  savePcAddresses: (addresses: string[]) => invoke<Pcs>("save_pc_addresses", { addresses }),
-  farProjects: () => invoke<FarProjectRow[]>("far_projects"),
+  farProjects: () => invoke<FarProjects>("far_projects"),
   sharedProjects: () => invoke<string[]>("shared_projects"),
   shareProject: (project: string, on: boolean) => invoke<void>("share_project", { project, on }),
   projectSharing: (project: string) => invoke<ProjectSharing>("project_sharing", { project }),

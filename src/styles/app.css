@@ -4949,30 +4949,6 @@ button {
   flex: 1 1 320px;
 }
 
-.pcs-key {
-  align-self: center;
-  max-width: 100%;
-  padding: 6px 10px;
-  overflow-wrap: anywhere;
-  user-select: all;
-  background: var(--sunken);
-  border-radius: var(--r-md);
-}
-
-.key-ways {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.key-ways form,
-.pcs-addresses form {
-  display: flex;
-  flex: 1 1 320px;
-  gap: var(--space-2);
-  max-width: 460px;
-}
-
 .pcs-list li {
   display: flex;
   align-items: center;
@@ -5003,27 +4979,6 @@ button {
   flex: 1;
   justify-items: start;
   min-width: 0;
-}
-
-.pcs-addresses summary {
-  color: var(--text-2);
-  cursor: pointer;
-}
-
-.pcs-addresses > :not(summary) {
-  margin-top: var(--space-2);
-}
-
-.pcs-addresses ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.pcs-addresses .tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 
 /* ----- project setup */

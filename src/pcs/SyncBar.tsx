@@ -16,8 +16,8 @@ export function SyncBar() {
   const sharing = useStore((state) => state.sharing);
   const pulling = useStore((state) => state.pulling);
   const running = useStore((state) => state.detail?.running ?? false);
-  const linked = pcs?.linked.map((pc) => pc.id).join() ?? "";
-  const on = pcs?.on ?? false;
+  const linked = pcs?.linked.map((one) => `${one.pc.id}${one.lets}`).join() ?? "";
+  const on = pcs?.cast === "on";
 
   // Asked when the project opens, when a PC comes or goes, when a run ends, and now and then.
   useEffect(() => {

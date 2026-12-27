@@ -47,9 +47,10 @@ keeps it up to date and connects your AI providers. It also works on its own.
     changed and commit the files you choose;
   - **Knowledge:** the notes the agents leave for each other, so that they do not each read the whole
     project, and your own project memory.
-- **My PCs:** your PCs that have the same key work on the same projects. One button brings a project
-  up to date with another PC, uncommitted files included, and can be undone. PCs talk to each other
-  directly, encrypted, with nothing in between.
+- **My PCs:** your PCs work on the same projects. One button brings a project up to date with another
+  PC, uncommitted files included, and can be undone.
+  [Cast](https://github.com/thanakorn-official/Cast) 0.11 or newer connects the PCs, directly and
+  encrypted, and is where you choose what each one may do.
 - **Ask:** ask one CLI about the project without starting a run, and hand a suggested task to the
   command bar. Questions about anything else belong in
   [Chat](https://github.com/thanakorn-official/Chat), one click away.

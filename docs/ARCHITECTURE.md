@@ -15,7 +15,7 @@ App crate: src-tauri/src (commands, dialogs, app state)
   │    ├─ noah-providers  starts the CLIs: runner, adapters, prompts, discovery, accounts
   │    ├─ noah-gitops     checkpoints, snapshots, changes, restore, path scopes, commits, merging PCs
   │    └─ noah-store      SQLite: runs, tasks, events, agents, workflows, chats, settings, backups
-  ├─ noah-peers      the user's other PCs: finding them, encrypted questions, answers and files
+  ├─ noah-peers      the user's other PCs, by way of Cast: questions, answers and files
   └─ noah-core       shared types and rules: agents, groups, routing, plans, results, statuses, workflows
 ```
 
@@ -173,11 +173,14 @@ unfinished merge or rebase, with no branch checked out, or when the files use a 
 
 ## Several PCs
 
-PCs with the same key work on one project together (`noah-peers`, `noah-gitops::exchange`, `pcs.rs`).
-It is off until the user makes or enters a key.
+The user's PCs work on one project together (`noah-peers`, `noah-gitops::exchange`, `pcs.rs`).
+[Cast](https://github.com/thanakorn-official/Cast) connects them; AI Workspace holds no key and opens no
+port to the network.
 
-- **Finding each other.** The code that Multi-Desk uses (`multi-desk-share`) finds PCs on the same
-  network on port 45992, or at addresses the user adds for a VPN. Questions go to port 45993.
+- **By way of Cast.** `castnoah-share::door` tells AI Workspace which PCs are there and what they let each
+  other do, and gives it a connection to AI Workspace on one of them. Cast on both sides checks the right
+  *projects* first and encrypts everything in between. Cast can be opened and closed at any time; without
+  it the page says what to do. In tests the folder is `<NOAH_DATA_DIR>\CastNoah`, never the user's own.
 - **Pull only.** A PC answers three questions about projects its user shares: which ones, how one stands,
   and its files. It never writes because of a question. The PC whose files change is the one where the
   user pressed the button.

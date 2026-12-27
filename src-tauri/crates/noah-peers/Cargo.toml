@@ -1,18 +1,17 @@
 [package]
 name = "noah-peers"
-description = "Links the user's PCs that have the same key, so they can bring a project up to date from each other"
+description = "Asks AI Workspace on the user's other PCs, which Cast is connected to, for the projects they share"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-# Multi-Desk's key and the way its PCs find each other; one key serves both programs.
-multi-desk-share = { git = "https://github.com/thanakorn-official/Multi-Desk", rev = "c505c1167712b39eb9315d2579fac08705b6f6f9" }
+# The way through Cast, which is connected to the other PCs, to AI Workspace there.
+castnoah-share = { git = "https://github.com/thanakorn-official/Cast", rev = "c403cf2c5da3102cd3e9674d7e80582028ed0cef" }
 noah-gitops.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-snow = { version = "0.10.3", default-features = false, features = ["std", "use-blake2", "use-chacha20poly1305", "use-curve25519", "use-getrandom"] }
 thiserror.workspace = true
 
 [dev-dependencies]

@@ -23,7 +23,8 @@ pnpm test
 pnpm notices --check      # third-party notices match the lock files
 pnpm tauri build          # app and installer
 pnpm e2e                  # the built app, end to end
-pnpm e2e:pcs              # My PCs, with two windows of the built app
+cargo build -p noah-peers --example two_casts --manifest-path src-tauri/Cargo.toml
+pnpm e2e:pcs              # My PCs, with two windows of the built app and a stand-in for Cast
 pnpm e2e:installer        # the installer, end to end
 ```
 
@@ -45,8 +46,8 @@ pnpm e2e:installer        # the installer, end to end
   in the user's name and what they refuse, and bringing two copies of a project up to date: new,
   changed, deleted and uncommitted files, merges, clashes, branches that went apart, damaged or
   hostile data, and undo.
-- **`noah-peers`:** the encrypted link (a wrong key, a message that is too long, a connection that ends) and two PCs on this
-  computer that find each other, ask, and fetch a project. The tests use ports of their own.
+- **`noah-peers`:** messages (too long, cut off, nonsense), and two PCs on this computer, connected by a
+  stand-in for Cast, that ask each other, lose the right to, and fetch a project.
 - **`noah-providers`:**
   - each adapter's arguments and stream parser;
   - the environment allowlist (keys removed);
@@ -158,18 +159,18 @@ AI Workspace window holds `target/release/noah.exe`.
 
 ## Two PCs (`scripts/e2e/two-pcs.mjs`)
 
-Two windows of the built app stand in for two PCs, each with its own data folder and name. `NOAH_PCS_AT`
-gives each a loopback address of its own, so nothing reaches the network. No CLI runs. It checks that:
-- nothing is connected without a key and nothing is shared until it is ticked;
+Two windows of the built app stand in for two PCs, each with its own data folder and name. A stand-in for
+Cast (`cargo build -p noah-peers --example two_casts`) connects them inside this PC, so nothing reaches the
+network. No CLI runs. It checks that:
+- the page says that Cast is needed, and nothing is shared until it is ticked;
 - a project with two repositories is copied with its history, its uncommitted change and its memory, and
   without ignored files;
 - one press brings the other PC's work over, undo takes files and branch back, and it can be pulled again;
 - changes of both PCs in one file are put together, and the same line asks first and changes nothing until
   then;
-- unticking a project, or a new key, cuts the other PC off.
+- unticking a project, or taking the right back in Cast, cuts the other PC off, and the page says why.
 
-Finding each other on a real network, the question of Windows' firewall and a VPN need two PCs and are
-checked by hand.
+The real Cast, a network and a VPN need two PCs and are checked by hand.
 
 ## Screenshots for a design check (`scripts/e2e/shots.mjs`)
 

@@ -1,8 +1,8 @@
 // The end-to-end test of "My PCs": two windows of the built app stand in for two PCs. Each has its
-// own data folder and name, and each has a loopback address of its own (NOAH_PCS_AT), so nothing reaches the
-// network and Windows asks nothing. No CLI runs.
+// own data folder and name, and a stand-in for Cast (noah-peers/examples/two_casts.rs) connects them inside
+// this PC, so nothing reaches the network and Windows asks nothing. No CLI runs.
 //
-// Run: pnpm tauri build --no-bundle, then pnpm e2e:pcs
+// Run: pnpm tauri build --no-bundle, cargo build -p noah-peers --example two_casts, then pnpm e2e:pcs
 // Keep the temporary folder for a look afterwards: NOAH_E2E_KEEP=1 pnpm e2e:pcs
 
 import { execFileSync, spawn } from "node:child_process";
@@ -15,6 +15,8 @@ import { connect } from "./cdp.mjs";
 
 const APP = process.env.NOAH_E2E_APP ?? built("release", "noah.exe");
 if (process.platform !== "win32") throw new Error("This test needs Windows.");
+const CASTS = process.env.NOAH_E2E_CASTS ?? built("debug", join("examples", "two_casts.exe"));
+if (!existsSync(CASTS)) throw new Error(`Build the stand-in first (cargo build -p noah-peers --example two_casts): ${CASTS} is missing`);
 if (!existsSync(APP)) throw new Error(`Build AI Workspace first (pnpm tauri build --no-bundle): ${APP} is missing`);
 
 let failures = 0;
@@ -33,22 +35,14 @@ const listens = (port) => new Promise((resolve) => {
     server.close(() => resolve(found));
   });
 });
-/** A port that is free now, and so is the next one. Windows itself hands out only higher ones. */
-async function freePort() {
-  for (;;) {
-    const port = 20_000 + Math.floor(Math.random() * 20_000);
-    if ((await listens(port)) && (await listens(port + 1))) return port;
-  }
-}
-
 const temp = mkdtempSync(join(tmpdir(), "noah-e2e-pcs-"));
 const shots = join(temp, "shots");
 mkdirSync(shots);
 const gitDir = execFileSync("where", ["git"], { encoding: "utf8" }).split(/\r?\n/)[0].replace(/[\\/][^\\/]+$/, "");
 const windows = process.env.SystemRoot ?? "C:\\Windows";
 
-/** One "PC": a window of its own, with its own data and address. The port is the same on every PC. */
-async function pc(name, at) {
+/** One "PC": a window of its own, with its own data. */
+async function pc(name) {
   const root = join(temp, name.toLowerCase());
   const folder = (part) => {
     mkdirSync(join(root, part), { recursive: true });
@@ -62,7 +56,6 @@ async function pc(name, at) {
     COMPUTERNAME: name,
     NOAH_DATA_DIR: folder("data"),
     NOAH_CLI_HOME: folder("home"),
-    NOAH_PCS_AT: at,
     LOCALAPPDATA: folder("local"),
     APPDATA: folder("roaming"),
     TEMP: folder("tmp"),
@@ -71,7 +64,7 @@ async function pc(name, at) {
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debug}`,
   };
   const app = spawn(APP, [], { env, stdio: "ignore" });
-  const self = { name, at, app, projects: folder("projects"), page: null };
+  const self = { name, app, projects: folder("projects"), page: null };
   open.push(self);
   let page = null;
   for (const end = Date.now() + 60_000; !page && Date.now() < end; ) {
@@ -89,6 +82,7 @@ async function pc(name, at) {
   return self;
 }
 const open = [];
+const helpers = [];
 
 const shot = async (from, name) => writeFileSync(join(shots, `${name}.png`), await from.page.screenshot());
 const goTo = (from, name) => from.page.click(`document.querySelector(".rail [data-page=${name}]")`);
@@ -114,9 +108,7 @@ const stateOf = (from) => from.page.ev(`document.querySelector(".sync-bar")?.tex
 const same = (from) => stands(from, "same");
 
 try {
-  const port = await freePort();
-  // The one that connects is at 127.0.0.1: every connection inside this PC comes from there.
-  const [desk, laptop] = await Promise.all([pc("DESK", `127.0.0.2:${port}`), pc("LAPTOP", `127.0.0.1:${port}`)]);
+  const [desk, laptop] = await Promise.all([pc("DESK"), pc("LAPTOP")]);
 
   // A folder with two repositories in it, one with a change that is not committed, and a secret.
   const shop = join(desk.projects, "shop");
@@ -134,33 +126,34 @@ try {
   await desk.page.invoke("add_project", { path: shop });
   await desk.page.invoke("save_project_memory", { project: shop, content: "Prices are in baht." });
 
-  // 1. One key on both PCs.
+  // 1. Cast connects them.
   await desk.page.ev(`location.reload(); 1`);
   await desk.page.sleep(500);
   await desk.page.waitFor(`!!document.querySelector(".rail [data-page=pcs]")`);
   for (const one of [desk, laptop]) {
     await goTo(one, "pcs");
-    must(`${one.name}: not connected before there is a key`, await one.page.waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent === "Make a key")`) && !(await one.page.invoke("pcs")).on);
+    must(`${one.name}: says that Cast is needed`, await one.page.waitFor(`!!document.querySelector("[data-cast=missing]") && !document.querySelector("#pcs-mine")`));
   }
-  await desk.page.button("Make a key");
-  must("a key is made and the PC connects", await desk.page.waitFor(`document.querySelector(".pcs-page input[type=checkbox]")?.checked === true`));
-  await desk.page.button("Show key");
-  await desk.page.waitFor(`!!document.querySelector(".pcs-key")`);
-  const key = await desk.page.ev(`document.querySelector(".pcs-key")?.textContent ?? ""`);
-  check("Show key shows it", key.length > 20);
-  check("the key is sealed in its file", !readFileSync(join(temp, "desk", "data", "pcs.json"), "utf8").includes(key));
+  const casts = spawn(CASTS, [join(temp, "desk", "data", "CastNoah"), "DESK", join(temp, "laptop", "data", "CastNoah"), "LAPTOP"], { stdio: ["pipe", "pipe", "inherit"] });
+  helpers.push(casts);
+  const said = [];
+  casts.stdout.on("data", (data) => said.push(...String(data).split(/\r?\n/).filter(Boolean)));
+  const cast = async (line) => {
+    casts.stdin.write(`${line}\n`);
+    for (const end = Date.now() + 5_000; said.at(-1) !== line && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
+  };
+  // Asked and answered: a PC that could not say would be a problem.
+  const nothingFar = async () => {
+    const far = await laptop.page.invoke("far_projects");
+    return far.projects.length === 0 && far.problems.length === 0;
+  };
   const mine = `[...document.querySelectorAll("#pcs-mine")][0].closest("section")`;
+  must("the window notices that Cast was opened", await desk.page.waitFor(`!!document.querySelector("[data-cast=on]")`, 15_000));
   check("nothing is shared at first", await desk.page.waitFor(`${mine}.querySelector("input:not(:disabled)")?.checked === false`));
 
-  await laptop.page.type(`document.querySelector(".key-ways input")`, key);
-  await laptop.page.button("Use this key");
-  must("the other PC takes the key", await laptop.page.waitFor(`!!document.querySelector(".pcs-addresses")`));
-  await laptop.page.ev(`document.querySelector(".pcs-addresses").open = true; 1`);
-  await laptop.page.type(`document.querySelector(".pcs-addresses input")`, desk.at);
-  await laptop.page.button("Add");
   const lists = (from, name) => from.page.waitFor(`[...document.querySelectorAll(".pcs-list strong")].some((s) => s.textContent === "${name}")`, 60_000);
   must("both PCs see each other", (await lists(laptop, "DESK")) && (await lists(desk, "LAPTOP")));
-  check("an unshared project stays unseen", (await laptop.page.invoke("far_projects")).length === 0);
+  check("an unshared project stays unseen", (await nothingFar()));
 
   // 2. The project is ticked on one PC and copied to the other.
   await desk.page.click(`${mine}.querySelector("input")`);
@@ -223,13 +216,26 @@ try {
   await desk.page.click(`${mine}.querySelector("input")`);
   for (let i = 0; i < 100 && (await desk.page.invoke("shared_projects")).length > 0; i++) await desk.page.sleep(100);
   await goTo(laptop, "pcs");
-  check("an unticked project is gone from the other PC", (await laptop.page.invoke("far_projects")).length === 0);
+  check("an unticked project is gone from the other PC", (await nothingFar()));
   check("the copy stays", text(page(copy)).includes("FIVE desk"));
 
-  // 7. Another key cuts the connection.
-  await desk.page.button("Change key");
-  await desk.page.button("Make a key");
-  check("a new key cuts the other PC off", await laptop.page.waitFor(`![...document.querySelectorAll(".pcs-list strong")].some((s) => s.textContent === "DESK")`, 40_000));
+  // 7. In Cast, its user stops this PC from using the projects, and allows it again.
+  const linked = `[...document.querySelectorAll("#pcs-linked")][0].closest("section").textContent`;
+  await cast("refuse 1");
+  check("the page says whose right is missing", await laptop.page.waitFor(`${linked}.includes("DESK does not let this PC use its projects")`, 15_000));
+  check("the other side says it too", await desk.page.waitFor(`${linked}.includes("This PC does not let LAPTOP use its projects")`, 15_000));
+  await shot(laptop, "4-not-let");
+  await cast("allow 1");
+  check("and it works again", await laptop.page.waitFor(`!${linked}.includes("does not let")`, 15_000));
+
+  // 8. AI Workspace is closed there, then Cast is.
+  desk.page.close();
+  execFileSync("taskkill", ["/PID", String(desk.app.pid), "/T", "/F"], { stdio: "ignore" });
+  await laptop.page.sleep(1_500);
+  await laptop.page.button("Look again");
+  check("the page says that nobody answers there", await laptop.page.waitFor(`document.querySelector("[data-far-problem=DESK]")?.textContent.includes("AI Workspace is not open on that PC")`, 20_000));
+  await cast("close 1");
+  check("a PC whose Cast is closed is gone", await laptop.page.waitFor(`![...document.querySelectorAll(".pcs-list strong")].some((s) => s.textContent === "DESK")`, 40_000));
 
   for (const one of open) check(`${one.name}: no errors in the window`, one.page.errors.length === 0, one.page.errors.join(" | "));
 } catch (error) {
@@ -241,6 +247,7 @@ try {
     if (picture) writeFileSync(join(shots, `failure-${one.name}.png`), picture);
   }
 } finally {
+  for (const helper of helpers) helper.kill();
   // Stops only the windows started here, with their WebView2 children.
   for (const one of open) {
     one.page?.close();

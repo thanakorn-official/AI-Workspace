@@ -21,6 +21,7 @@ you will ship:
 
 ```powershell
 pnpm e2e
+cargo build -p noah-peers --example two_casts --manifest-path src-tauri/Cargo.toml
 pnpm e2e:pcs
 pnpm e2e:installer
 ```

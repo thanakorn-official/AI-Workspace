@@ -1,11 +1,10 @@
-//! Working on one project from several PCs. The PCs that have the same key find each other; each
-//! shows the projects its user shares, and brings its own copy up to date when the user asks.
+//! Working on one project from several PCs. Cast connects the PCs and keeps what each one lets the
+//! others do; each shows the projects its user shares, and brings its own copy up to date when the
+//! user asks.
 //!
 //! What another PC sends is taken in only by a command of this window. This PC answers questions
 //! about shared projects and never changes anything because of one.
 
-use std::io::ErrorKind;
-use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -15,42 +14,28 @@ use noah_core::setup::ProjectSetup;
 use noah_core::shared::{NoteDraft, tidy};
 use noah_gitops::{Git, PartPull, Prefer, PullUndo, Pulled, Standing};
 use noah_peers::{
-    Answer, Doing, FarNote, FarProject, Host, Key, Line, Look, Offer, Peer, Peers, Question, Reply,
+    Answer, Cast, Doing, FarNote, FarProject, Host, Line, Look, Offer, Peer, PeerError, Peers,
+    Question, Reply,
 };
 use noah_store::{NewNote, NoteFile, ProjectRow, Store};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 use ts_rs::TS;
 
+use crate::programs::cast_is_installed;
 use crate::runs::{add_project, choose_folder, known_project};
 use crate::{AppState, CommandError, CommandResult, fail, lock, projects, setup};
 
-/// Sent when a PC comes or goes, and when this PC's own connection changes.
+/// Sent when a PC comes or goes, and when Cast on this one is opened, closed or set up.
 pub const PCS_EVENT: &str = "noah://pcs";
 const SHARED_KEY: &str = "projects.shared";
 const NOT_SHARED: &str = "That project is not shared on the other PC any more.";
-const IN_USE: &str = "Another program uses the connection of AI Workspace (ports 45992 and 45993). It may be AI Workspace of another Windows user on this PC. Close it, then turn the connection off and on.";
 /// The most a project's memory may hold, as in the Memory view.
 const MEMORY_LIMIT: usize = 20_000;
 
-/// How this PC is connected. In a file of its own, so the key is in no backup or export.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
-struct Saved {
-    on: bool,
-    id: String,
-    /// Sealed by Windows, so only this user of this PC can read it.
-    key: Option<String>,
-    addresses: Vec<String>,
-}
-
 #[derive(Default)]
 pub struct PcsState {
-    file: PathBuf,
-    saved: Mutex<Saved>,
     peers: Mutex<Option<Peers>>,
-    /// Why this PC is not connected although it should be.
-    problem: Mutex<Option<String>>,
     /// Projects being brought up to date; runs wait for them.
     pulling: Arc<AtomicUsize>,
 }
@@ -82,19 +67,58 @@ pub struct Pc {
     address: String,
 }
 
+/// How Cast stands on this PC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CastNow {
+    Missing,
+    /// Not open, or from before it connected PCs.
+    Closed,
+    Off,
+    NoKey,
+    /// It cannot connect; its own window says why.
+    Stuck,
+    On,
+}
+
+/// A PC that Cast is connected to.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LinkedPc {
+    pc: Pc,
+    /// Whether it lets this PC use its projects. `None` when its Cast is too old to say.
+    lets: Option<bool>,
+    /// Whether this PC lets it use the projects shared here.
+    allowed: bool,
+}
+
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Pcs {
-    on: bool,
+    cast: CastNow,
     /// What the other PCs call this one.
     name: String,
-    has_key: bool,
-    /// Multi-Desk on this PC has a key that can be used here too.
-    multi_desk: bool,
-    addresses: Vec<String>,
-    linked: Vec<Pc>,
-    problem: Option<String>,
+    linked: Vec<LinkedPc>,
+}
+
+/// What the other PCs share, and which of them could not say.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FarProjects {
+    projects: Vec<FarProjectRow>,
+    problems: Vec<PcProblem>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PcProblem {
+    pc: String,
+    why: String,
 }
 
 /// A project on another PC.
@@ -179,25 +203,6 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn this_pc() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into())
-}
-
-/// Multi-Desk's key on this PC. It is sealed for this Windows user, who is the one asking.
-fn multi_desk_key() -> Option<Key> {
-    let file = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-        .join("app.noah.multidesk")
-        .join("pcs.json");
-    let text = std::fs::read_to_string(file).ok()?;
-    let settings: serde_json::Value = serde_json::from_str(&text).ok()?;
-    sealed_key(&settings)
-}
-
-/// The sealed key anywhere in Multi-Desk's settings, whose shape is its own business.
-fn sealed_key(settings: &serde_json::Value) -> Option<Key> {
-    let settings = settings.as_object()?;
-    if let Some(key) = settings.get("key").and_then(|key| key.as_str()) {
-        return noah_peers::unseal(key);
-    }
-    settings.values().find_map(sealed_key)
 }
 
 // ----- the projects this PC shares
@@ -362,53 +367,20 @@ fn offer(store: &Store, project: &str) -> CommandResult<Offer> {
     })
 }
 
-// ----- connecting
+// ----- the way there
 
 impl PcsState {
-    pub fn load(data_dir: &Path) -> Self {
-        let file = data_dir.join("pcs.json");
-        let saved = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
-        Self {
-            file,
-            saved: Mutex::new(saved),
-            ..Self::default()
-        }
+    fn line(&self, pc: &str) -> Result<Line, PeerError> {
+        let peers = held(&self.peers);
+        peers.as_ref().ok_or(PeerError::Away)?.line_to(pc)
     }
 
-    fn save(&self, change: impl FnOnce(&mut Saved)) -> CommandResult<()> {
-        let mut saved = held(&self.saved);
-        let mut next = saved.clone();
-        change(&mut next);
-        let text = serde_json::to_string_pretty(&next)?;
-        // Whole at once, so a crash never leaves half a file.
-        let half = self.file.with_extension("json.new");
-        std::fs::write(&half, text)?;
-        std::fs::rename(&half, &self.file)?;
-        *saved = next;
-        Ok(())
-    }
-
-    fn key(&self) -> Option<Key> {
-        held(&self.saved)
-            .key
-            .as_deref()
-            .and_then(noah_peers::unseal)
-    }
-
-    fn line(&self, pc: &str) -> CommandResult<Line> {
-        match &*held(&self.peers) {
-            Some(peers) => Ok(peers.line_to(pc)?),
-            None => fail("Connect this PC first."),
-        }
-    }
-
-    fn linked(&self) -> Vec<Pc> {
+    /// The PCs that let this one ask.
+    fn open_to_us(&self) -> Vec<Pc> {
         let peers = held(&self.peers);
         let linked = peers.as_ref().map(Peers::linked).unwrap_or_default();
-        linked.into_iter().map(Pc::from).collect()
+        let open = linked.into_iter().filter(|peer| peer.lets == Some(true));
+        open.map(Pc::from).collect()
     }
 }
 
@@ -422,59 +394,67 @@ impl From<Peer> for Pc {
     }
 }
 
-/// Connects or disconnects, as the settings say. Takes a moment; not for the window's thread.
+/// Until 2.4 AI Workspace connected the PCs itself, with a key in this file. Whoever had turned that
+/// off does not share anything through Cast unasked.
+fn leave_own_connection(file: &Path, store: &Store) -> CommandResult<()> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Ok(());
+    };
+    let was: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    if was["on"] != true {
+        let none: [SharedProject; 0] = [];
+        store.set_setting(SHARED_KEY, &none)?;
+    }
+    Ok(std::fs::remove_file(file)?)
+}
+
+/// Stays in touch with Cast, whenever that is open.
 pub fn connect(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
-    let pcs = &state.pcs;
-    let mut peers = held(&pcs.peers);
-    // The old connection has to end before a new one can listen at the same place.
-    drop(peers.take());
-    *held(&pcs.problem) = None;
-    let saved = held(&pcs.saved).clone();
-    if saved.on {
-        let handle = app.clone();
-        let test = crate::test_address();
-        let started = match pcs.key() {
-            Some(key) => Peers::start(
-                noah_peers::Settings {
-                    id: saved.id,
-                    name: this_pc(),
-                    key,
-                    addresses: saved.addresses,
-                    at: test.map_or(Ipv4Addr::UNSPECIFIED, |at| *at.ip()),
-                    port: test.map_or(noah_peers::PORT, |at| at.port()),
-                    search: test.is_none(),
-                },
-                Arc::new(Answers { app: app.clone() }),
-                move || {
-                    let _ = handle.emit(PCS_EVENT, ());
-                },
-            )
-            .map_err(|error| match error.kind() {
-                ErrorKind::AddrInUse => IN_USE.into(),
-                _ => format!("This PC could not be connected: {error}"),
-            }),
-            None => Err("Windows could not open the key of this PC. Enter it again.".into()),
-        };
-        match started {
-            Ok(started) => *peers = Some(started),
-            Err(why) => *held(&pcs.problem) = Some(why),
-        }
+    let left = lock(&state)
+        .and_then(|store| leave_own_connection(&state.data_dir.join("pcs.json"), &store));
+    if let Err(CommandError(why)) = left {
+        eprintln!("The connection of an earlier version is still there: {why}");
+        return;
     }
-    drop(peers);
+    // A window under test never meets the Cast of the user.
+    let folder = match crate::test_dir() {
+        Some(dir) => Some(dir.join("CastNoah")),
+        None => noah_peers::cast_folder(),
+    };
+    let handle = app.clone();
+    let host = Arc::new(Answers { app: app.clone() });
+    let changed = move || {
+        let _ = handle.emit(PCS_EVENT, ());
+    };
+    match folder.map(|folder| Peers::start(folder, host, changed)) {
+        Some(Ok(peers)) => *held(&state.pcs.peers) = Some(peers),
+        Some(Err(error)) => eprintln!("AI Workspace cannot be reached by Cast: {error}"),
+        None => {}
+    }
     let _ = app.emit(PCS_EVENT, ());
 }
 
-fn info(state: &AppState) -> Pcs {
-    let saved = held(&state.pcs.saved).clone();
+fn info(state: &PcsState) -> Pcs {
+    let peers = held(&state.peers);
+    let cast = match peers.as_ref().map(Peers::cast).unwrap_or_default() {
+        Cast::Closed if cast_is_installed() => CastNow::Closed,
+        Cast::Closed => CastNow::Missing,
+        Cast::Off => CastNow::Off,
+        Cast::NoKey => CastNow::NoKey,
+        Cast::Stuck => CastNow::Stuck,
+        Cast::On => CastNow::On,
+    };
+    let linked = peers.as_ref().map(Peers::linked).unwrap_or_default();
+    let linked = linked.into_iter().map(|peer| LinkedPc {
+        lets: peer.lets,
+        allowed: peer.allowed,
+        pc: peer.into(),
+    });
     Pcs {
-        on: saved.on,
+        cast,
         name: this_pc(),
-        has_key: saved.key.is_some(),
-        multi_desk: multi_desk_key().is_some(),
-        addresses: saved.addresses,
-        linked: state.pcs.linked(),
-        problem: held(&state.pcs.problem).clone(),
+        linked: linked.collect(),
     }
 }
 
@@ -488,120 +468,30 @@ async fn away<T: Send + 'static>(
     }
 }
 
-async fn change(
-    app: tauri::AppHandle,
-    change: impl FnOnce(&mut Saved) + Send + 'static,
-) -> CommandResult<Pcs> {
-    away(move || {
-        let state = app.state::<AppState>();
-        state.pcs.save(change)?;
-        connect(&app);
-        Ok(info(&state))
-    })
-    .await
-}
-
 #[tauri::command(async)]
 pub fn pcs(state: tauri::State<'_, AppState>) -> Pcs {
-    info(&state)
-}
-
-#[tauri::command]
-pub async fn connect_pcs(app: tauri::AppHandle, on: bool) -> CommandResult<Pcs> {
-    if on && held(&app.state::<AppState>().pcs.saved).key.is_none() {
-        return fail("Make a key or enter one first.");
-    }
-    change(app, move |saved| saved.on = on).await
-}
-
-async fn use_key(app: tauri::AppHandle, key: Key) -> CommandResult<Pcs> {
-    let (Some(sealed), Some(id)) = (noah_peers::seal(&key), noah_peers::new_id()) else {
-        return fail("Windows could not keep the key. Try again.");
-    };
-    change(app, move |saved| {
-        saved.key = Some(sealed);
-        saved.on = true;
-        if saved.id.is_empty() {
-            saved.id = id;
-        }
-    })
-    .await
-}
-
-/// A key of its own for this user's PCs.
-#[tauri::command]
-pub async fn new_pcs_key(app: tauri::AppHandle) -> CommandResult<Pcs> {
-    match Key::random() {
-        Some(key) => use_key(app, key).await,
-        None => fail("Windows could not make a key. Try again."),
-    }
-}
-
-/// The key of another PC, as the user typed or pasted it.
-#[tauri::command]
-pub async fn enter_pcs_key(app: tauri::AppHandle, key: String) -> CommandResult<Pcs> {
-    match Key::parse(&key) {
-        Some(key) => use_key(app, key).await,
-        None => fail("That key is not right. Copy it from the other PC and paste it here."),
-    }
-}
-
-/// The key Multi-Desk uses on this PC.
-#[tauri::command]
-pub async fn use_multi_desk_key(app: tauri::AppHandle) -> CommandResult<Pcs> {
-    match multi_desk_key() {
-        Some(key) => use_key(app, key).await,
-        None => fail("Multi-Desk has no key on this PC."),
-    }
-}
-
-/// The key itself, for the user to copy to another PC. Only asked for when the user wants to see it.
-#[tauri::command(async)]
-pub fn show_pcs_key(state: tauri::State<'_, AppState>) -> CommandResult<String> {
-    match state.pcs.key() {
-        Some(key) => Ok(key.text()),
-        None => fail("Make a key or enter one first."),
-    }
-}
-
-/// PCs that are not found by themselves, such as those behind a VPN.
-#[tauri::command]
-pub async fn save_pc_addresses(
-    app: tauri::AppHandle,
-    addresses: Vec<String>,
-) -> CommandResult<Pcs> {
-    let mut kept: Vec<String> = Vec::new();
-    for address in &addresses {
-        let address = address.trim();
-        let fine = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ':');
-        if address.is_empty() || kept.iter().any(|other| other == address) {
-            continue;
-        }
-        if address.chars().count() > 253 || !address.chars().all(fine) {
-            return fail("Write the name or IP address of the PC, such as laptop or 100.64.0.9.");
-        }
-        kept.push(address.to_string());
-    }
-    if kept.len() > 20 {
-        return fail("Up to 20 addresses can be kept.");
-    }
-    change(app, move |saved| saved.addresses = kept).await
+    info(&state.pcs)
 }
 
 // ----- projects on several PCs
 
 #[tauri::command]
-pub async fn far_projects(app: tauri::AppHandle) -> CommandResult<Vec<FarProjectRow>> {
+pub async fn far_projects(app: tauri::AppHandle) -> CommandResult<FarProjects> {
     away(move || {
         let state = app.state::<AppState>();
-        let asked = ask_all(&state.pcs, &state.pcs.linked(), &Question::List);
+        let asked = ask_all(&state.pcs, &Question::List);
         let store = lock(&state)?;
         let here = shared(&store)?;
         let mine = store.projects()?;
-        let mut rows = Vec::new();
+        let (mut rows, mut problems) = (Vec::new(), Vec::new());
         for (pc, answer) in asked {
-            let Ok(Answer::List(list)) = answer else {
-                continue;
+            let list = match answer {
+                Ok(Answer::List(list)) => list,
+                answer => {
+                    let why = answer.err().unwrap_or(PeerError::Version).to_string();
+                    problems.push(PcProblem { pc: pc.name, why });
+                    continue;
+                }
             };
             for project in list {
                 let folder = here
@@ -628,33 +518,37 @@ pub async fn far_projects(app: tauri::AppHandle) -> CommandResult<Vec<FarProject
                 });
             }
         }
-        Ok(rows)
+        Ok(FarProjects {
+            projects: rows,
+            problems,
+        })
     })
     .await
 }
 
-/// Asks several PCs at the same time.
-fn ask_all(state: &PcsState, pcs: &[Pc], question: &Question) -> Vec<(Pc, Result<Answer, String>)> {
+/// Asks every PC that lets this one ask, at the same time.
+fn ask_all(state: &PcsState, question: &Question) -> Vec<(Pc, Result<Answer, PeerError>)> {
+    let pcs = state.open_to_us();
     std::thread::scope(|scope| {
         let asked: Vec<_> = pcs
             .iter()
-            .map(|pc| {
-                scope.spawn(move || {
-                    let line = state.line(&pc.id).map_err(|error| error.0)?;
-                    let (answer, _) = line.ask(question).map_err(|error| error.to_string())?;
-                    Ok(answer)
-                })
-            })
+            .map(|pc| scope.spawn(|| Ok(state.line(&pc.id)?.ask(question)?.0)))
             .collect();
-        pcs.iter()
-            .cloned()
-            .zip(asked)
-            .map(|(pc, one)| {
-                let lost = || Err("That could not finish. Try again.".to_string());
-                (pc, one.join().unwrap_or_else(|_| lost()))
-            })
-            .collect()
+        let answers: Vec<_> = asked
+            .into_iter()
+            .map(|one| one.join().unwrap_or(Err(PeerError::Away)))
+            .collect();
+        pcs.iter().cloned().zip(answers).collect()
     })
+}
+
+/// A PC that does not have the project, or where nobody answers now, is no problem.
+fn has_no_say(why: &PeerError) -> bool {
+    match why {
+        PeerError::Refused(why) => why == NOT_SHARED,
+        PeerError::Away | PeerError::NobodyHome | PeerError::NotAllowed => true,
+        PeerError::Lost(_) | PeerError::Version => false,
+    }
 }
 
 /// Shares a project with the user's other PCs, or stops. Copies the others have stay theirs.
@@ -715,20 +609,15 @@ pub async fn project_sharing(
         };
         let git = projects::git(&state)?;
         let mut pcs = Vec::new();
-        for (pc, answer) in ask_all(
-            &state.pcs,
-            &state.pcs.linked(),
-            &Question::Look { project: id },
-        ) {
+        for (pc, answer) in ask_all(&state.pcs, &Question::Look { project: id }) {
             let (standing, problem, doing) = match answer {
                 Ok(Answer::Look(look)) => match git.share_standing(&folder, &look.parts) {
                     Ok(standing) => (Some(standing), None, look.doing),
                     Err(error) => (None, Some(error.to_string()), look.doing),
                 },
-                Ok(_) => (None, Some(noah_peers::PeerError::Version.to_string()), None),
-                // A PC that does not have the project is no problem.
-                Err(why) if why == NOT_SHARED => continue,
-                Err(why) => (None, Some(why), None),
+                Ok(_) => (None, Some(PeerError::Version.to_string()), None),
+                Err(why) if has_no_say(&why) => continue,
+                Err(why) => (None, Some(why.to_string()), None),
             };
             pcs.push(PcStanding {
                 pc,
@@ -909,11 +798,11 @@ pub async fn pull_project(
         let look = Question::Look {
             project: id.clone(),
         };
-        for (pc, answer) in ask_all(&state.pcs, &state.pcs.linked(), &look) {
+        for (pc, answer) in ask_all(&state.pcs, &look) {
             let look = match answer {
                 Ok(Answer::Look(look)) => look,
                 Ok(_) => continue,
-                Err(why) if why == NOT_SHARED => continue,
+                Err(why) if has_no_say(&why) => continue,
                 Err(why) => {
                     result.problems.push(format!("{}: {why}", pc.name));
                     continue;
@@ -977,9 +866,9 @@ pub async fn take_project(
         let state = app.state::<AppState>();
         let _pulling = Pulling::begin(&state)?;
         let git = projects::git(&state)?;
-        let linked = state.pcs.linked();
-        let Some(from) = linked.into_iter().find(|linked| linked.id == pc) else {
-            return Err(noah_peers::PeerError::Away.into());
+        let open = state.pcs.open_to_us();
+        let Some(from) = open.into_iter().find(|open| open.id == pc) else {
+            return Err(PeerError::Away.into());
         };
         let (answer, _) = state.pcs.line(&pc)?.ask(&Question::List)?;
         let name = match answer {
@@ -1132,16 +1021,22 @@ mod tests {
     }
 
     #[test]
-    fn the_key_is_found_wherever_multi_desk_keeps_it() {
-        let key = Key::random().unwrap();
-        let sealed = noah_peers::seal(&key).unwrap();
-        for settings in [
-            serde_json::json!({ "language": "th", "pcs": { "on": true, "key": sealed } }),
-            serde_json::json!({ "key": sealed }),
-        ] {
-            assert_eq!(sealed_key(&settings).unwrap().text(), key.text());
+    fn projects_stay_shared_only_if_the_old_connection_was_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pcs.json");
+        let store = Store::open_in_memory().unwrap();
+        set_shared(&store, "C:/a", Some("1".into())).unwrap();
+        // Nothing was there: a new user, or one who came over already.
+        leave_own_connection(&file, &store).unwrap();
+        std::fs::write(&file, r#"{ "on": true, "key": "x" }"#).unwrap();
+        leave_own_connection(&file, &store).unwrap();
+        assert_eq!(shared(&store).unwrap().len(), 1);
+        assert!(!file.exists());
+        for was in [r#"{ "on": false, "key": "x" }"#, "half a fi"] {
+            set_shared(&store, "C:/a", Some("1".into())).unwrap();
+            std::fs::write(&file, was).unwrap();
+            leave_own_connection(&file, &store).unwrap();
+            assert!(shared(&store).unwrap().is_empty() && !file.exists());
         }
-        assert!(sealed_key(&serde_json::json!({ "pcs": { "key": null } })).is_none());
-        assert!(sealed_key(&serde_json::json!([])).is_none());
     }
 }

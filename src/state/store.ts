@@ -416,14 +416,6 @@ export async function loadPcs(): Promise<void> {
   set({ pcs: await api.pcs() });
 }
 
-/** Turns the connection on or off, or changes its key or addresses. */
-export async function changePcs(work: () => Promise<Pcs>): Promise<boolean> {
-  const pcs = await attempt(work);
-  if (!pcs) return false;
-  set({ pcs });
-  return true;
-}
-
 /** Counts the questions about the open project and what makes their answers old, such as a pull. */
 let asked = 0;
 
@@ -641,10 +633,10 @@ export function setChatCli(chatCli: ProviderId): void {
   set({ chatCli });
 }
 
-/** Opens NOAH, which connects AI providers, or its Chat, for questions about no project. */
+/** Opens NOAH, which connects AI providers, or the program that does the rest: Chat, or Cast for other PCs. */
 export async function openNoahProgram(program: NoahProgram): Promise<void> {
   const opened = await attempt(() => api.openNoahProgram(program));
-  if (opened === "noah") notify("info", t("noah.installChat"));
+  if (opened === "noah") notify("info", t("noah.install", { program: program === "cast" ? "Cast" : "Chat" }));
   if (opened === "page") notify("info", t("noah.getNoah"));
 }
 
