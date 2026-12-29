@@ -8,7 +8,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { built } from "./built.mjs";
-import { connect, openTab } from "./cdp.mjs";
+import { connect, openPage, openTab } from "./cdp.mjs";
 
 const APP = process.env.NOAH_E2E_APP ?? built("release", "noah.exe");
 const PORT = 9337;
@@ -61,7 +61,7 @@ try {
   if (process.env.NOAH_SHOTS_MANY && !(await page.invoke("list_teams", {})).some((x) => x.id === "long-team")) {
     await page.invoke("save_team", { team: { id: "long-team", name: "Technology Business & Management and Operations", description: "x", icon: "users", enabled: true, levels: [{ name: "Team", agentIds: [] }], builtIn: false } });
   }
-  const rail = (name) => page.click(`document.querySelector(".rail [data-page=${name}]")`);
+  const rail = (name) => openPage(page, name);
   const tab = (name) => page.click(`[...document.querySelectorAll("[role=tab], .settings-nav button")].find((b) => b.textContent.trim() === ${JSON.stringify(name)})`);
 
   for (const theme of (process.env.NOAH_SHOTS_THEMES ?? "light,dark").split(",")) {
@@ -82,6 +82,11 @@ try {
       await shot("runs");
       await page.click(`document.querySelectorAll(".runs li button")[0]`).catch(() => {});
       await shot("workspace");
+      for (const panel of ["overview", "list", "progress", "usage"]) {
+        await openTab(page, panel).catch(() => {});
+        await shot(panel);
+      }
+      await openTab(page, "tree").catch(() => {});
       await page.click(`document.querySelector(".node-task .node-main")`).catch(() => {});
       await shot("details");
       await openTab(page, "tree").catch(() => {});
@@ -93,7 +98,7 @@ try {
       await openTab(page, "tree").catch(() => {});
       await openTab(page, "memory").catch(() => {});
       await shot("memory");
-      await page.click(`document.querySelector("#group-files")`).catch(() => {});
+      await openTab(page, "git").catch(() => {});
       await shot("git");
       await openTab(page, "tree").catch(() => {});
       await page.click(`document.querySelector(".rail .logo-button")`).catch(() => {});
@@ -104,10 +109,13 @@ try {
       await rail("agents");
       await page.click(`document.querySelector(".rail [data-page=agents]")`).catch(() => {});
       await shot("agents");
+      await rail("tokens");
+      await shot("tokens");
+      await rail("agents");
       console.log(`${theme} ${width} agents overflow:`, await page.ev(`(() => { const m = document.querySelector(".page-main"); if (!m) return "no page-main"; const r = m.getBoundingClientRect(); const bad = [...m.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().right > r.left + m.clientWidth + 1).slice(0, 4).map((e) => e.className + ":" + Math.round(e.getBoundingClientRect().right - r.left - m.clientWidth)); return (m.scrollWidth - m.clientWidth) + " " + bad.join(" | "); })()`));
       await page.click(`document.querySelectorAll(".agent-card .agent-card-main")[1]`).catch(() => {});
       await shot("agent-editor");
-      await page.click(`document.querySelector(".rail [data-page=teams]")`).catch(() => {});
+      await rail("teams");
       await shot("teams");
       const wide = await page.ev(`[...document.querySelectorAll(".page-main")].map((m) => m.scrollWidth - m.clientWidth).join()`);
       const spill = await page.ev(`(() => { const list = document.querySelector(".group-list"); const editor = document.querySelector(".team-editor"); return [...list.querySelectorAll("button")].filter((b) => b.getBoundingClientRect().right > editor.getBoundingClientRect().left + 1 && b.getBoundingClientRect().bottom <= editor.getBoundingClientRect().bottom && editor.getBoundingClientRect().left > list.getBoundingClientRect().left).length; })()`);

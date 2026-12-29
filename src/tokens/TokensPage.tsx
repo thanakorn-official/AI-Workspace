@@ -1,15 +1,17 @@
-/** The Tokens page: what every AI CLI on this computer used, by day, model and folder. */
+/** The Usage page: what is left of each account, and what every AI CLI on this computer used, by day, model, folder and work. */
 import { Logo } from "@noah/ui";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import type { Source } from "../bindings/Source";
 import type { TokenReport } from "../bindings/TokenReport";
 import { api, errorText } from "../api";
 import { language, t } from "../i18n";
+import { PeriodSwitch, usePeriod } from "./PeriodSwitch";
+import { QuotaLeft } from "./QuotaLeft";
 import { short } from "./TokenNote";
+import { useWork, WorkUsage } from "./WorkUsage";
 import { CLIS, PERIODS, columnDate, columns, isMonth, ticks, total, used, type Column, type Period } from "./tokens-model";
 
 const NAMES: Record<Source, string> = { codex: "Codex", claude: "Claude Code", antigravity: "Antigravity", gemini: "Gemini CLI", copilot: "Copilot CLI" };
-const SAVED = "noah.tokens.period";
 /** Logs are looked at again this often while the page is in view. */
 const AGAIN = 30_000;
 
@@ -165,27 +167,31 @@ function Numbers({ report, period }: { report: TokenReport; period: Period }) {
   );
 }
 
+/** The work done in this program, apart from what the CLIs did elsewhere. */
+function OwnWork({ period }: { period: Period }) {
+  const { rows, error } = useWork(period);
+  if (error !== "") return <p className="inline-alert" role="alert">{t("work.failed", { reason: error })}</p>;
+  if (!rows || rows.length === 0) return null;
+  return <section><h2>{t("work.titleAll")}</h2><p className="hint">{t("work.aboutAll")}</p><WorkUsage rows={rows} /></section>;
+}
+
 export function TokensPage() {
-  const [period, setPeriod] = useState<Period>(() => {
-    const saved = localStorage.getItem(SAVED);
-    return saved !== null && saved in PERIODS ? (saved as Period) : "month";
-  });
+  const [period, setPeriod] = usePeriod();
   const { report, read, error } = useReport(period);
-  const choose = (next: Period) => { setPeriod(next); localStorage.setItem(SAVED, next); };
   const empty = !report || report.models.length === 0;
   return (
     <div className="page tokens-page">
       <div>
         <header className="page-head">
           <div><h1>{t("tokens.title")}</h1><p className="hint">{t("tokens.about")}</p></div>
-          <div className="segmented" role="group" aria-label={t("tokens.period")}>
-            {(Object.keys(PERIODS) as Period[]).map((item) => <button key={item} type="button" aria-pressed={item === period} onClick={() => choose(item)}>{t(`tokens.${item}`)}</button>)}
-          </div>
+          <PeriodSwitch period={period} onPeriod={setPeriod} />
         </header>
+        <QuotaLeft />
         {error && <p className="inline-alert" data-tone="danger" role="alert">{t("tokens.failed", { reason: error })}</p>}
         {!empty ? <Numbers report={report} period={period} /> : !error && (read
           ? <div role="status"><h2>{t("tokens.none")}</h2><p className="hint">{t("tokens.noneHint")}</p></div>
           : <p className="hint" role="status">{t("tokens.reading")}</p>)}
+        <OwnWork period={period} />
         <footer className="token-about hint"><p>{t("tokens.how")}</p><p>{t("tokens.where")}</p>{report?.models.some((model) => model.source === "antigravity") && <p>{t("tokens.dates")}</p>}</footer>
       </div>
     </div>

@@ -76,11 +76,22 @@ export async function connect(port) {
   return { send, ev, sleep, waitFor, invoke, type, click, button, drag, screenshot, errors, close: () => ws.close() };
 }
 
-/** The project's views by subject, as the window groups them. */
-const SUBJECT = { tree: "now", progress: "now", details: "now", activity: "past", runs: "past", git: "files", notes: "knowledge", memory: "knowledge" };
+/** The page of the project each panel is on. */
+const PAGE = { overview: "overview", tree: "workflow", list: "workflow", progress: "tasks", activity: "history", runs: "history", git: "files", notes: "knowledge", memory: "knowledge", usage: "usage" };
 
-/** Opens one view of the project: its subject first, then the view itself. */
-export async function openTab(page, view) {
-  await page.click(`document.querySelector("#group-${SUBJECT[view]}")`);
-  await page.click(`document.querySelector("#tab-${view}")`);
+/** Shows one panel of the open project: its page in the menu, then its side when the page has two. */
+export async function openTab(page, panel) {
+  await page.click(`document.querySelector("#view-${PAGE[panel]}")`);
+  await page.waitFor(`!document.querySelector("#tab-${panel}") === ${["overview", "progress", "git", "usage"].includes(panel)}`);
+  await page.ev(`document.querySelector("#tab-${panel}")?.click(); 1`);
+}
+
+/** Opens a page of the program. An open project's own menu names only some of them, so this may go by way of Agents. */
+export async function openPage(page, name) {
+  const button = `document.querySelector(".rail [data-page=${name}]")`;
+  if (!(await page.ev(`!!${button}`))) {
+    await page.click(`document.querySelector(".rail [data-page=agents]")`);
+    await page.waitFor(`!!${button}`);
+  }
+  await page.click(button);
 }

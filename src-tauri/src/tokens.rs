@@ -1,8 +1,9 @@
 //! The Tokens page: what the CLIs on this computer used, in this program or anywhere else.
 
 use crate::accounts::accounts_root;
-use crate::{AppState, CommandResult};
+use crate::{AppState, CommandResult, lock};
 use noah_core::agents::ProviderId;
+use noah_store::WorkUse;
 use noah_tokens::{Home, Ledger, Source, TokenReport};
 use std::path::{Path, PathBuf};
 
@@ -19,6 +20,15 @@ pub fn token_report(
         ledger.scan(&homes(&state.source_env, &state.data_dir))?;
     }
     Ok(ledger.report(days)?)
+}
+
+/// What the runs and chats of this program used, by run, task and agent.
+#[tauri::command(async)]
+pub fn work_usage(
+    state: tauri::State<'_, AppState>,
+    days: Option<u32>,
+) -> CommandResult<Vec<WorkUse>> {
+    Ok(lock(&state)?.work_use(days)?)
 }
 
 /// The folders the CLIs keep their logs in: the user's own, and those of the accounts added in

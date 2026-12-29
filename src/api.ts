@@ -30,6 +30,7 @@ import type { SessionSummary } from "./bindings/SessionSummary";
 import type { SetupInfo } from "./bindings/SetupInfo";
 import type { SharedNote } from "./bindings/SharedNote";
 import type { TokenReport } from "./bindings/TokenReport";
+import type { WorkUse } from "./bindings/WorkUse";
 import type { Usage } from "./bindings/Usage";
 import type { WorkflowDefinition } from "./bindings/WorkflowDefinition";
 import type { WorkflowIssue } from "./bindings/WorkflowIssue";
@@ -65,6 +66,8 @@ export const api = {
   appOverview: () => invoke<Overview>("app_overview"),
   /** `null` days for everything; `read` looks for what is new in the logs first. */
   tokenReport: (days: number | null, read: boolean) => invoke<TokenReport>("token_report", { days, read }),
+  /** What this program's own runs and chats used, by run, task and agent. */
+  workUsage: (days: number | null) => invoke<WorkUse[]>("work_usage", { days }),
   importNoah1: () => invoke<ImportReport>("import_noah1"),
   /** Each opens the system's file dialog; `null` when the user cancels. */
   backupData: (suggestedName: string) => invoke<string | null>("backup_data", { suggestedName }),

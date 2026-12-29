@@ -11,7 +11,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { built } from "./built.mjs";
-import { connect } from "./cdp.mjs";
+import { connect, openPage } from "./cdp.mjs";
 
 const APP = process.env.NOAH_E2E_APP ?? built("release", "noah.exe");
 if (process.platform !== "win32") throw new Error("This test needs Windows.");
@@ -85,7 +85,7 @@ const open = [];
 const helpers = [];
 
 const shot = async (from, name) => writeFileSync(join(shots, `${name}.png`), await from.page.screenshot());
-const goTo = (from, name) => from.page.click(`document.querySelector(".rail [data-page=${name}]")`);
+const goTo = (from, name) => openPage(from.page, name);
 const text = (path) => (existsSync(path) ? readFileSync(path, "utf8").replaceAll("\r\n", "\n") : null);
 const git = (cwd, ...args) => execFileSync("git", ["-c", "core.autocrlf=false", "-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
 const notice = (from) => from.page.ev(`document.querySelector(".notice")?.textContent ?? ""`);

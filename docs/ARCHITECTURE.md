@@ -292,6 +292,21 @@ Knowledge → Memory holds notes for the project (up to 20,000 characters), stor
 every call of an agent with "Use project memory" on gets them as `projectMemory` in its data,
 which the prompt labels untrusted like the rest of the project.
 
+## The window of a project
+
+An open project has a menu of its own (`ProjectRail.tsx`) in place of the main one. `state/store.ts` holds which
+page is open (`view`), which side of a two-sided page (`sides`) and what is picked (`picked`, a node id of the tree);
+`Workspace.tsx` draws the page from them, with the details of what is picked beside it.
+
+- **What waits for the user** comes from `fix-model.ts`, from the stored tasks and events only. The run's header,
+  Overview, the bell and a task's details all show the same list. A task that failed only because another one did
+  is left out.
+- **Points ticked by a reviewer:** a finished task keeps the reviewer's `criteria` beside its summary
+  (`noah-engine/src/lib.rs`), and `task-model.ts` matches them to the task's own list. A point nobody checked is
+  shown as open, never as met.
+- **Usage by work** (`noah-store/src/work.rs`, command `work_usage`) adds up the token events of runs and chats kept
+  in the database. It is apart from the Usage page's numbers for every CLI, which come from the CLIs' own logs.
+
 ## Not built yet
 
 - Messages from Rust that the window does not know yet are shown in English

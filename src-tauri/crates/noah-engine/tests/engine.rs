@@ -694,7 +694,8 @@ async fn reviewer_rejection_is_sent_back_with_its_findings() {
     let engine = w.engine(move |call, _| match call.kind {
         InvocationKind::Plan => answer(the_plan.clone()),
         InvocationKind::Review if call.data["workerSummary"] == "v1" => answer(json!({
-            "verdict": "FAIL", "summary": "Missing label", "acceptanceCriteria": [],
+            "verdict": "FAIL", "summary": "Missing label",
+            "acceptanceCriteria": [{ "criterion": "done", "passed": false }],
             "findings": [{ "severity": "high", "file": "form.html", "description": "No label.", "requiredCorrection": "Add a label." }]
         })),
         InvocationKind::Review => answer(pass()),
@@ -708,6 +709,12 @@ async fn reviewer_rejection_is_sent_back_with_its_findings() {
             .await
             .unwrap(),
         SessionStatus::Completed
+    );
+    // The window ticks what the reviewer let through.
+    assert_eq!(
+        w.store.lock().unwrap().tasks(&id).unwrap()[0].output,
+        Some(json!({ "summary": "v2", "agentId": "content-design",
+                     "criteria": [{ "criterion": "done", "passed": true }] }))
     );
     let retry = w
         .calls()

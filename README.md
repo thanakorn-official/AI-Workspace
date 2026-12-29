@@ -9,12 +9,12 @@ coordinates the official AI CLIs you are already signed in to: Claude Code, Code
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/workspace-dark.png">
-  <img src="docs/pictures/workspace-light.png" alt="AI Workspace showing a run at work as a tree: the Orchestrator, its agents and their tasks" width="860">
+  <img src="docs/pictures/workspace-light.png" alt="A project in AI Workspace: its menu on the left, the run as a tree of teams, agents and tasks, and the details of one task on the right" width="860">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/tokens-dark.png">
-  <img src="docs/pictures/tokens-light.png" alt="The Tokens page: a column for each day of a month, coloured by CLI, above a table of models" width="860">
+  <img src="docs/pictures/tokens-light.png" alt="The Usage page: the limits of three accounts, and a column for each day of a month, coloured by CLI" width="860">
 </picture>
 
 ## Start in three steps
@@ -34,14 +34,18 @@ keeps it up to date and connects your AI providers. It also works on its own.
 ## What it does
 
 - **Projects:**
-  - type a request and watch the run as a live tree: Orchestrator → Easy / Medium / Hard →
-    agent → task. **Go**, one line under the run, says whether it is planning, doing or checking,
+  - type a request and watch the run as a live tree: Orchestrator → team → agent → task,
+    or as a list. **Go**, one line under the run, says whether it is planning, doing or checking,
     what is done, what is being worked on and what comes next;
   - the first run asks, in three short steps that are filled in already, what the project is and when it is
     finished, which account manages the work and which ones help, and which parts may change. It can ask
     once or before every run, and keep going until the managing account finds nothing missing;
-  - who plans, which teams work and whether agents may run commands wait behind **More options**;
-  - click any part to see its input, output, live text and history;
+  - who plans, which teams work and whether agents may run commands wait behind **Options**;
+  - click any box and its details open beside the tree: what has to be done, which points a reviewer has let
+    through, the result, live text, files and history;
+  - **Overview** lists what went wrong, what to do about it and the button that does it. The bell shows the
+    same list from any page of the project;
+  - Ctrl+K goes to any page, task, run, project or agent by a few letters of its name;
   - pause, pause now, resume, stop, retry failed tasks, and undo the whole run;
   - **Files and Git:** a folder can hold several projects, each with a Git of its own. See what each one
     changed and commit the files you choose;
@@ -59,8 +63,9 @@ keeps it up to date and connects your AI providers. It also works on its own.
   - a **Workflows** tab for drawing your own run as steps, with review steps and decisions.
 - **AI accounts:** whether each CLI is installed and signed in, its accounts, how much of its limits is
   used, its models, and which CLI takes over when one cannot be used.
-- **Tokens:** how many tokens the AI CLIs on this computer used, by day, model and folder, whether they
-  were started here or in a terminal. It reads the logs that Claude Code, Codex, Antigravity, Gemini CLI
+- **Usage:** how much of each account's limits is used, and how many tokens the AI CLIs on this computer
+  used, by day, model and folder, whether they were started here or in a terminal. The work done here is
+  also split by project, run, agent and task, and each project has a Usage page of its own. It reads the logs that Claude Code, Codex, Antigravity, Gemini CLI
   and Copilot CLI keep, only on this computer, and takes numbers, model names and folders from them.
   Tasks and answers in this app say what they used too.
 - **Settings:**

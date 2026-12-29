@@ -110,8 +110,10 @@ What it checks:
    - Go counts the finished tasks, and a note an agent left is in Shared notes;
    - the tree updates live through planning, working, review and done;
    - the files are written;
-   - the tabs sit under the project's name, and picking a task in the tree or in Progress opens Details;
-   - Details shows what to do, the result and the history;
+   - the project's menu names its pages, and picking a task in the tree, the list, Tasks or the finder opens
+     its details beside the page; Escape and the X close them;
+   - Overview says what waits for the user;
+   - the details show what to do, the points the reviewer let through, the result and the history;
    - Undo run leaves `git status` clean.
 3. **Workflow drawn in the editor:**
    - the review answers "needs changes" and the fix route runs;

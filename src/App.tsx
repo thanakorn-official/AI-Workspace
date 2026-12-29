@@ -1,6 +1,6 @@
 /** The window: a rail with the pages, the open page, the floating Instant Chat and a notice line for results and errors. */
 import { Mark } from "@noah/ui";
-import { Bot, ChartColumn, FolderKanban, KeyRound, Laptop, Maximize2, MessageCircle, Settings, Users, Workflow, X } from "lucide-react";
+import { ArrowLeft, Bot, ChartColumn, FolderKanban, KeyRound, Laptop, Maximize2, MessageCircle, Settings, Users, Workflow, X } from "lucide-react";
 import { useEffect } from "react";
 import { AccountsPage } from "./accounts/AccountsPage";
 import { AgentsPage } from "./agents/AgentsPage";
@@ -8,11 +8,13 @@ import { t } from "./i18n";
 import { PcsPage } from "./pcs/PcsPage";
 import { ClashDialog } from "./pcs/SyncBar";
 import { SettingsPage } from "./settings/SettingsPage";
-import { dismissNotice, go, NONE, openAgentsTab, openWorkspaceHome, setChatOpen, useStore } from "./state/store";
+import { dismissNotice, go, NONE, openAgentsTab, openView, openWorkspaceHome, setChatOpen, useStore } from "./state/store";
 import { TokensPage } from "./tokens/TokensPage";
 import { ChatPage } from "./workspace/ChatPage";
+import { Finder } from "./workspace/Finder";
 import { projectName } from "./workspace/Home";
 import { ChatPanel, useChatShare } from "./workspace/ChatPanel";
+import { ProjectRail } from "./workspace/ProjectRail";
 import { WorkspacePage } from "./workspace/Workspace";
 
 type NavItem = "workspace" | "pcs" | "chat" | "agents" | "teams" | "workflows" | "accounts" | "tokens" | "settings";
@@ -107,52 +109,70 @@ function FloatingChat() {
   );
 }
 
+/** The program's own pages. An open project has a menu of its own (`ProjectRail`), and a way back to it here. */
+function MainRail() {
+  const page = useStore((state) => state.page);
+  const chatOpen = useStore((state) => state.chatOpen);
+  const agentsTab = useStore((state) => state.agentsTab);
+  const project = useStore((state) => (state.inProject ? state.project : null));
+  const view = useStore((state) => state.view);
+  const projects = useStore((state) => state.overview?.projects ?? NONE);
+  const current: NavItem = page === "agents" ? agentsTab : page;
+  return (
+    <nav className="rail" aria-label={t("nav.label")}>
+      <button
+        type="button"
+        className="logo-button"
+        aria-expanded={chatOpen && page !== "chat"}
+        aria-controls="floating-chat"
+        aria-label={t("chatpage.toggle")}
+        title={t("chatpage.toggle")}
+        onClick={() => (page === "chat" ? undefined : setChatOpen(!chatOpen))}
+      >
+        <Mark of="workspace" size={32} />
+        <span className="wordmark">AI Workspace</span>
+      </button>
+      {project && (
+        <button type="button" id="back-to-project" className="rail-return" title={t("rail.return", { name: projectName(projects, project) })} onClick={() => openView(view)}>
+          <ArrowLeft size={17} aria-hidden="true" />
+          <span>{t("rail.return", { name: projectName(projects, project) })}</span>
+        </button>
+      )}
+      {GROUPS.map(({ name, items }) => (
+        <ul key={name} aria-label={t(`nav.${name}`)}>
+          <li className="rail-heading" aria-hidden="true">{t(`nav.${name}`)}</li>
+          {items.map(({ item, icon: Icon }) => (
+            <li key={item}>
+              <button type="button" data-page={item} title={LABEL[item]()} aria-current={current === item ? "page" : undefined} onClick={() => open(item)}>
+                <Icon size={17} aria-hidden="true" />
+                <span>{LABEL[item]()}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ))}
+      <ul className="rail-end">
+        <li>
+          <button type="button" data-page="settings" title={LABEL.settings()} aria-current={current === "settings" ? "page" : undefined} onClick={() => open("settings")}>
+            <Settings size={17} aria-hidden="true" />
+            <span>{LABEL.settings()}</span>
+          </button>
+        </li>
+      </ul>
+    </nav>
+  );
+}
+
 export function App() {
   const page = useStore((state) => state.page);
   const loadError = useStore((state) => state.loadError);
-  const chatOpen = useStore((state) => state.chatOpen);
-  const agentsTab = useStore((state) => state.agentsTab);
-  const current: NavItem = page === "agents" ? agentsTab : page;
+  const project = useStore((state) => (state.inProject && state.page === "workspace" ? state.project : null));
   // Re-render every page in the new language.
   const language = useStore((state) => state.language);
 
   return (
     <div className="app" key={language}>
-      <nav className="rail" aria-label={t("nav.label")}>
-        <button
-          type="button"
-          className="logo-button"
-          aria-expanded={chatOpen && page !== "chat"}
-          aria-controls="floating-chat"
-          aria-label={t("chatpage.toggle")}
-          title={t("chatpage.toggle")}
-          onClick={() => (page === "chat" ? undefined : setChatOpen(!chatOpen))}
-        >
-          <Mark of="workspace" size={32} />
-          <span className="wordmark">AI Workspace</span>
-        </button>
-        {GROUPS.map(({ name, items }) => (
-          <ul key={name} aria-label={t(`nav.${name}`)}>
-            <li className="rail-heading" aria-hidden="true">{t(`nav.${name}`)}</li>
-            {items.map(({ item, icon: Icon }) => (
-              <li key={item}>
-                <button type="button" data-page={item} title={LABEL[item]()} aria-current={current === item ? "page" : undefined} onClick={() => open(item)}>
-                  <Icon size={17} aria-hidden="true" />
-                  <span>{LABEL[item]()}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ))}
-        <ul className="rail-end">
-          <li>
-            <button type="button" data-page="settings" title={LABEL.settings()} aria-current={current === "settings" ? "page" : undefined} onClick={() => open("settings")}>
-              <Settings size={17} aria-hidden="true" />
-              <span>{LABEL.settings()}</span>
-            </button>
-          </li>
-        </ul>
-      </nav>
+      {project ? <ProjectRail project={project} /> : <MainRail />}
       <main className="page-host">
         {loadError ? (
           <div className="fatal" role="alert">
@@ -176,6 +196,7 @@ export function App() {
         )}
       </main>
       <FloatingChat />
+      <Finder />
       <ClashDialog />
       <Notice />
     </div>

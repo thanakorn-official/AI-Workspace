@@ -1,19 +1,25 @@
-/** The Details tab: details of whatever is selected in the tree, or of the run when nothing is. */
-import { useMemo, type ReactNode } from "react";
+/** The panel beside the page: whatever is picked in the tree, the list or anywhere else a task is named. */
+import { Circle, CircleCheck, CircleX, X } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { TaskRow } from "../bindings/TaskRow";
 import type { Verification } from "../bindings/Verification";
 import { following } from "../agents/bulk";
-import { t } from "../i18n";
-import { go, openTeams, selectTeam, useStore, NONE } from "../state/store";
+import { t, type MessageKey } from "../i18n";
+import { go, openTeams, pick, selectTeam, useStore, NONE } from "../state/store";
+import { TokenNote } from "../tokens/TokenNote";
+import { tokensOf } from "../tokens/tokens-model";
 import { ProviderIcon, StatusChip, formatTime, modelLabel, providerName } from "../ui/common";
 import { describe } from "./activity-model";
 import { useNames } from "./ActivityPanel";
 import { groupName } from "./AgentTree";
+import { FixButton, useFixes } from "./Fixes";
 import { rustText } from "../i18n/rust-text";
 import { readableLive } from "./live-text";
 import { reasonKind } from "./progress-model";
+import { runTitle } from "./run-title";
 import { isStep } from "./steps-model";
-import { isFinished, parseAgentNode, teamAgentIds, workflowOf } from "./tree-model";
+import { pointsOf, stageOf, STAGES, type Stage } from "./task-model";
+import { isFinished, nodeId, parseAgentNode, teamAgentIds, workflowOf } from "./tree-model";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -82,54 +88,127 @@ function Live({ text }: { text: string | undefined }) {
   );
 }
 
+const STAGE_LABEL: Record<Stage, MessageKey> = { wait: "stage.wait", work: "stage.work", check: "stage.check", done: "stage.done" };
+
+/** The way every task takes, and where this one is on it. */
+function StageTrack({ task }: { task: TaskRow }) {
+  const at = stageOf(task.status);
+  if (at === null) return null;
+  const here = STAGES.indexOf(at);
+  return (
+    <ol className="stage-track" aria-label={t("inspector.progress")}>
+      {STAGES.map((stage, index) => {
+        const state = index < here || at === "done" ? "done" : index === here ? "now" : "later";
+        return <li key={stage} data-state={state} aria-current={state === "now" ? "step" : undefined}>{t(STAGE_LABEL[stage])}</li>;
+      })}
+    </ol>
+  );
+}
+
+/** A text of any length, its first lines until the user asks for the rest. */
+function Fold({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 420 || text.split("\n").length > 9;
+  return (
+    <>
+      <p className="prose" data-folded={(long && !open) || undefined}>{text}</p>
+      {long && <button type="button" className="link hint" aria-expanded={open} onClick={() => setOpen(!open)}>{t(open ? "inspector.less" : "inspector.whole")}</button>}
+    </>
+  );
+}
+
+/** What is asked for now and then: closed, with its size beside the name. */
+function More({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  if (count === 0) return null;
+  return (
+    <details className="inspector-more">
+      <summary><h3>{title}</h3><span className="hint">{count}</span></summary>
+      {children}
+    </details>
+  );
+}
+
+function TaskLinks({ title, ids }: { title: string; ids: readonly string[] }) {
+  const tasks = useStore((state) => state.detail?.tasks ?? NONE);
+  if (ids.length === 0) return null;
+  return (
+    <div>
+      <p className="hint">{title}</p>
+      <ul className="plain-list">
+        {ids.map((id) => {
+          const other = tasks.find((item) => item.taskId === id);
+          return <li key={id} className="task-line"><button type="button" className="link" onClick={() => pick(nodeId.task(id))}>{other?.task.title ?? id}</button>{other && <StatusChip status={other.status} />}</li>;
+        })}
+      </ul>
+    </div>
+  );
+}
+
 function TaskView({ task }: { task: TaskRow }) {
   const agents = useStore(selectTeam);
   const policies = useStore((state) => state.policies);
   const live = useStore((state) => state.live[task.taskId]);
   const events = useStore((state) => state.detail?.events ?? NONE);
+  const tasks = useStore((state) => state.detail?.tasks ?? NONE);
   const inWorkflow = useStore((state) => (state.detail?.stepAgents.length ?? 0) > 0);
   const lead = useStore((state) => state.orchestrator);
   const own = agents.find((item) => item.id === task.assignedAgentId);
   const agent = own && following(own, lead);
   const team = useStore((state) => state.teams.find((item) => item.id === task.task.team));
+  const fix = useFixes().find((item) => item.task?.taskId === task.taskId);
   // A workflow step keeps its own number of tries; other tasks follow their group's rules.
   const maxAttempts = inWorkflow ? agent?.maxAttempts : policies.find((policy) => policy.group === task.task.complexity)?.maxAttempts;
   const names = useNames();
   const lines = events.filter((event) => !isStep(event)).map((event) => describe(event, names)).filter((line) => line.taskId === task.taskId).slice(-12);
+  const used = useMemo(() => tokensOf(events).byTask.get(task.taskId), [events, task.taskId]);
   const summary = summaryOf(task.output);
   const review = reviewOf(task.output);
+  const points = pointsOf(task);
+  const met = points.filter((point) => point.met).length;
+  const waited = tasks.filter((other) => other.task.dependencies.includes(task.taskId)).map((other) => other.taskId);
+  const { dependencies, allowedPaths, verification } = task.task;
   return (
     <>
       <header className="inspector-head">
-        <p className="inspector-kind">{t("inspector.task")}</p>
         <h2>{task.task.title}</h2>
-        <StatusChip status={task.status} />
+        <p className="inspector-chips">
+          <StatusChip status={task.status} />
+          {task.attempt > 0 && <span className="tag" title={t("inspector.attempts")}>{t("tree.attempt", { attempt: maxAttempts ? `${task.attempt}/${maxAttempts}` : task.attempt })}</span>}
+          {!inWorkflow && <span className="tag mono" title={t("inspector.id")}>{task.taskId}</span>}
+        </p>
       </header>
-      <dl className="fields">
-        <Field label={t("inspector.agent")}>{agent ? agent.name : (task.assignedAgentId ?? t("tree.unassigned"))}</Field>
-        {team && <Field label={t("inspector.team")}>{team.name}</Field>}
-        {!inWorkflow && <Field label={t("inspector.group")}>{groupName(task.task.complexity)}</Field>}
-        {agent && inWorkflow && <Field label={t("inspector.cli")}><span className="inline-icon"><ProviderIcon provider={agent.providerId} />{`${providerName(agent.providerId)} · ${modelLabel(agent.modelId)}`}</span></Field>}
-        {review && <Field label={t("inspector.verdict")}>{review.passed ? t("verdict.pass") : t("verdict.fail")}</Field>}
-        <Field label={t("inspector.attempts")}>{maxAttempts ? t("inspector.attemptsOf", { attempt: task.attempt, max: maxAttempts }) : task.attempt}</Field>
-        <Field label={t("inspector.priority")}>{t(`priority.${task.task.priority}`)}</Field>
-        {task.task.dependencies.length > 0 && <Field label={t("inspector.dependsOn")}><List items={task.task.dependencies.map((id) => names.task(id))} /></Field>}
-      </dl>
-      {task.detail && !isFinished(task.status) && <p className="inspector-detail">{rustText(task.detail)}</p>}
+      <StageTrack task={task} />
+      {task.detail && !isFinished(task.status) && !/^Attempt \d+ of \d+$/.test(task.detail) && <p className="inspector-detail">{rustText(task.detail)}</p>}
       {task.detail && isFinished(task.status) && task.status !== "completed" && (
         <div className="inspector-detail" data-tone="danger">
           <strong>{t(`reason.${reasonKind(task.detail)}`)}</strong>
           <p>{rustText(task.detail)}</p>
+          {fix && <p className="fix-how"><b>{t("fix.how")}</b> {t(`fix.how.${fix.kind}`)}</p>}
+          {fix && fix.holds > 0 && <p>{t("fix.holds", { count: fix.holds })}</p>}
+          {fix && <FixButton fix={fix} />}
         </div>
       )}
       <section className="inspector-section">
         <h3>{t("inspector.description")}</h3>
-        <p className="prose">{task.task.description}</p>
+        <Fold text={task.task.description} />
       </section>
+      {points.length > 0 && (
+        <section className="inspector-section">
+          <h3>{t("inspector.acceptance")} {points.some((point) => point.met !== null) && <span className="hint">{met}/{points.length}</span>}</h3>
+          <ul className="points">
+            {points.map((point) => (
+              <li key={point.text} data-met={point.met ?? undefined}>
+                {point.met === null ? <Circle size={16} aria-hidden="true" /> : point.met ? <CircleCheck size={16} aria-hidden="true" /> : <CircleX size={16} aria-hidden="true" />}
+                <span>{point.text}<span className="visually-hidden"> {t(point.met === null ? "points.open" : point.met ? "points.met" : "points.unmet")}</span></span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {summary && (
         <section className="inspector-section">
           <h3>{t("inspector.result")}</h3>
-          <p className="prose">{summary}</p>
+          <Fold text={summary} />
         </section>
       )}
       {review && review.findings.length > 0 && (
@@ -139,33 +218,34 @@ function TaskView({ task }: { task: TaskRow }) {
         </section>
       )}
       <Live text={live} />
-      <section className="inspector-section">
-        <h3>{t("inspector.allowedPaths")}</h3>
-        <List items={task.task.allowedPaths} mono />
-      </section>
-      <section className="inspector-section">
-        <h3>{t("inspector.acceptance")}</h3>
-        <List items={task.task.acceptanceCriteria} />
-      </section>
-      {task.task.verification.length > 0 && (
-        <section className="inspector-section">
-          <h3>{t("inspector.checks")}</h3>
-          <List items={task.task.verification.map(verificationText)} />
-        </section>
-      )}
-      {lines.length > 0 && (
-        <section className="inspector-section">
-          <h3>{t("inspector.history")}</h3>
-          <ol className="mini-log">
-            {lines.map((line) => (
-              <li key={line.id} data-tone={line.tone}>
-                <span>{line.title}</span>
-                {line.detail && <small>{line.detail}</small>}
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
+      <dl className="fields">
+        <Field label={t("inspector.agent")}>{agent ? <span className="inline-icon"><ProviderIcon provider={agent.providerId} />{agent.name}</span> : (task.assignedAgentId ?? t("tree.unassigned"))}</Field>
+        {agent && <Field label={t("inspector.model")}>{`${providerName(agent.providerId)}, ${modelLabel(agent.modelId)}`}</Field>}
+        {team && <Field label={t("inspector.team")}>{team.name}</Field>}
+        {!inWorkflow && <Field label={t("inspector.group")}>{groupName(task.task.complexity)}</Field>}
+        {review && <Field label={t("inspector.verdict")}>{review.passed ? t("verdict.pass") : t("verdict.fail")}</Field>}
+        <Field label={t("inspector.priority")}>{t(`priority.${task.task.priority}`)}</Field>
+        {used && <Field label={t("inspector.used")}><TokenNote use={used} /></Field>}
+      </dl>
+      <More title={t("inspector.files")} count={allowedPaths.length + verification.length}>
+        <p className="hint">{t("inspector.allowedPaths")}</p>
+        <List items={allowedPaths} mono />
+        {verification.length > 0 && <><p className="hint">{t("inspector.checks")}</p><List items={verification.map(verificationText)} /></>}
+      </More>
+      <More title={t("inspector.related")} count={dependencies.length + waited.length}>
+        <TaskLinks title={t("inspector.dependsOn")} ids={dependencies} />
+        <TaskLinks title={t("inspector.waitedBy")} ids={waited} />
+      </More>
+      <More title={t("inspector.history")} count={lines.length}>
+        <ol className="mini-log">
+          {lines.map((line) => (
+            <li key={line.id} data-tone={line.tone}>
+              <span>{line.title}</span>
+              {line.detail && <small>{line.detail}</small>}
+            </li>
+          ))}
+        </ol>
+      </More>
     </>
   );
 }
@@ -180,7 +260,6 @@ function AgentView({ agentId, teamId }: { agentId: string; teamId: string }) {
   return (
     <>
       <header className="inspector-head">
-        <p className="inspector-kind">{t("inspector.agentKind")}</p>
         <h2>{agent?.name ?? agentId}</h2>
         {!agent && <p className="hint">{t("tree.missingAgent")}</p>}
       </header>
@@ -202,7 +281,7 @@ function AgentView({ agentId, teamId }: { agentId: string; teamId: string }) {
         <h3>{t("inspector.tasksInRun")}</h3>
         {tasks.length === 0 ? <p className="hint">{t("inspector.noTasksForAgent")}</p> : (
           <ul className="plain-list">
-            {tasks.map((task) => <li key={task.taskId} className="task-line"><span>{task.task.title}</span><StatusChip status={task.status} /></li>)}
+            {tasks.map((task) => <li key={task.taskId} className="task-line"><button type="button" className="link" onClick={() => pick(nodeId.task(task.taskId))}>{task.task.title}</button><StatusChip status={task.status} /></li>)}
           </ul>
         )}
       </section>
@@ -217,7 +296,6 @@ function TeamView({ teamId }: { teamId: string }) {
   return (
     <>
       <header className="inspector-head">
-        <p className="inspector-kind">{t("inspector.teamKind")}</p>
         <h2>{team?.name ?? t("tree.otherTeam")}</h2>
       </header>
       <p className="prose">{team?.description || t("tree.otherTeamAbout")}</p>
@@ -232,7 +310,7 @@ function TeamView({ teamId }: { teamId: string }) {
   );
 }
 
-function RunView({ orchestratorSelected }: { orchestratorSelected: boolean }) {
+function RunView() {
   const detail = useStore((state) => state.detail);
   const summary = useStore((state) => state.runs.find((run) => run.id === state.runId) ?? null);
   const orchestrator = useStore((state) => state.orchestrator);
@@ -255,8 +333,7 @@ function RunView({ orchestratorSelected }: { orchestratorSelected: boolean }) {
   return (
     <>
       <header className="inspector-head">
-        <p className="inspector-kind">{orchestratorSelected ? (workflow === null ? t("tree.orchestrator") : t("inspector.workflow")) : t("inspector.run")}</p>
-        <h2 className="clamp">{summary?.requirement ?? session?.requirement}</h2>
+        <h2>{runTitle(summary?.requirement ?? session?.requirement ?? "").title}</h2>
         <StatusChip status={session?.status ?? summary?.status ?? "idle"} />
       </header>
       <dl className="fields">
@@ -264,16 +341,20 @@ function RunView({ orchestratorSelected }: { orchestratorSelected: boolean }) {
         <Field label={t("inspector.updated")}>{formatTime(summary?.updatedAt ?? session?.updatedAt)}</Field>
         {tasks.length > 0 && <Field label={t("inspector.progress")}>{t("inspector.progressValue", { done, total: tasks.length })}</Field>}
         {tasks.some((task) => task.status === "failed") && <Field label={t("progress.failed")}>{String(tasks.filter((task) => task.status === "failed").length)}</Field>}
-        {orchestratorSelected && orchestrator && workflow === null && (
+        {orchestrator && workflow === null && (
           <Field label={t("inspector.cli")}>{`${providerName(orchestrator.providerId)} · ${modelLabel(orchestrator.modelId)}`}</Field>
         )}
         {session?.workflowName && <Field label={t("inspector.workflow")}>{session.workflowName}</Field>}
         {detail?.allowShell && <Field label={t("inspector.commands")}>{t("inspector.commandsAllowed")}</Field>}
       </dl>
+      <section className="inspector-section">
+        <h3>{t("inspector.asked")}</h3>
+        <Fold text={summary?.requirement ?? session?.requirement ?? ""} />
+      </section>
       {goal && (
         <section className="inspector-section">
           <h3>{t("inspector.plan")}</h3>
-          <p className="prose">{goal}</p>
+          <Fold text={goal} />
         </section>
       )}
       {workflow === null && <Live text={live} />}
@@ -282,22 +363,25 @@ function RunView({ orchestratorSelected }: { orchestratorSelected: boolean }) {
   );
 }
 
-export function Inspector({ selected }: { selected: string | null }) {
-  const task = useStore((state) => {
-    if (!selected?.startsWith("task:")) return null;
-    const id = selected.slice(5);
-    return state.detail?.tasks.find((item) => item.taskId === id) ?? null;
-  });
-  let body: ReactNode;
-  if (task) body = <TaskView task={task} />;
-  else if (selected && parseAgentNode(selected)) {
-    const node = parseAgentNode(selected);
-    body = node ? <AgentView agentId={node.agentId} teamId={node.teamId} /> : null;
-  } else if (selected?.startsWith("team:")) body = <TeamView teamId={selected.slice(5)} />;
-  else body = <RunView orchestratorSelected={selected === "orchestrator"} />;
+/** What is picked and what kind of thing it is. */
+export function Inspector({ selected, onClose }: { selected: string; onClose: () => void }) {
+  const task = useStore((state) => (selected.startsWith("task:") ? (state.detail?.tasks.find((item) => item.taskId === selected.slice(5)) ?? null) : null));
+  const workflow = useStore((state) => workflowOf(state.detail));
+  const agent = parseAgentNode(selected);
+  const [kind, body] = task
+    ? [t("inspector.task"), <TaskView task={task} />]
+    : agent
+      ? [t("inspector.agentKind"), <AgentView agentId={agent.agentId} teamId={agent.teamId} />]
+      : selected.startsWith("team:")
+        ? [t("inspector.teamKind"), <TeamView teamId={selected.slice(5)} />]
+        : [workflow === null ? t("tree.orchestrator") : t("inspector.workflow"), <RunView />];
   return (
-    <div className="inspector">
-      {body}
-    </div>
+    <>
+      <header className="details-head">
+        <p className="inspector-kind">{kind}</p>
+        <button type="button" className="icon-button" onClick={onClose} title={t("inspector.close")} aria-label={t("inspector.close")}><X size={17} aria-hidden="true" /></button>
+      </header>
+      <div className="inspector">{body}</div>
+    </>
   );
 }

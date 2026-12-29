@@ -8,6 +8,7 @@ import { language } from "./i18n";
 import { applyTheme, getState, init } from "./state/store";
 import "./styles/tokens.css";
 import "./styles/app.css";
+import "./styles/project.css";
 
 document.documentElement.lang = language();
 applyTheme(getState().theme);

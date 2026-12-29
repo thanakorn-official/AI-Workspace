@@ -30,6 +30,15 @@ export const isCli = (id: string): id is ProviderId => (CLIS as readonly string[
 export type Page = "workspace" | "pcs" | "chat" | "agents" | "accounts" | "tokens" | "settings";
 export type Theme = "auto" | "light" | "dark";
 export type SettingsSection = "appearance" | "updates" | "data" | "about";
+/** The pages of an open project, in the order of its menu. */
+export const PROJECT_VIEWS = ["overview", "workflow", "tasks", "history", "files", "knowledge", "usage"] as const;
+export type ProjectView = (typeof PROJECT_VIEWS)[number];
+/** The two sides some of them have. */
+export interface ViewSides {
+  workflow: "tree" | "list";
+  history: "activity" | "runs";
+  knowledge: "notes" | "memory";
+}
 export type AgentsTab = "agents" | "teams" | "workflows";
 
 export interface Notice {
@@ -56,6 +65,10 @@ export interface State {
   project: string | null;
   /** Workspace: false shows Home (the project list), true shows the open project. */
   inProject: boolean;
+  view: ProjectView;
+  sides: ViewSides;
+  /** The box, task or agent whose details are open beside the page; a node id of the tree. */
+  picked: string | null;
   /** The floating Instant Chat, opened from the logo. */
   chatOpen: boolean;
   /** "Let agents run commands": used by a new run and by Retry. */
@@ -133,6 +146,9 @@ let state: State = {
   loadError: null,
   project: localStorage.getItem("noah.project"),
   inProject: false,
+  view: "workflow",
+  sides: { workflow: localStorage.getItem("noah.workflowSide") === "list" ? "list" : "tree", history: "activity", knowledge: "notes" },
+  picked: null,
   chatOpen: false,
   allowShell: false,
   runTeams: savedRunTeams(),
@@ -230,6 +246,17 @@ export function openAgentsTab(tab: AgentsTab): void {
   set({ agentsTab: tab });
 }
 
+/** A page of the open project; `side` when it has two. */
+export function openView(view: ProjectView, side?: Partial<ViewSides>): void {
+  if (side?.workflow) localStorage.setItem("noah.workflowSide", side.workflow);
+  set({ page: "workspace", inProject: state.project !== null, view, ...(side && { sides: { ...state.sides, ...side } }) });
+}
+
+/** Opens or closes the details beside the page. */
+export function pick(id: string | null): void {
+  set({ picked: id });
+}
+
 /** The Teams tab of the Agents page. */
 export function openTeams(): void {
   set({ page: "agents", agentsTab: "teams" });
@@ -315,7 +342,7 @@ export async function init(): Promise<void> {
 
 export async function selectProject(path: string): Promise<void> {
   localStorage.setItem("noah.project", path);
-  set({ project: path, runId: null, detail: null, live: {}, working: {}, runs: [], runsRead: false, workflows: [], chat: [], chatStream: "", sharing: null });
+  set({ project: path, picked: null, runId: null, detail: null, live: {}, working: {}, runs: [], runsRead: false, workflows: [], chat: [], chatStream: "", sharing: null });
   await attempt(loadRuns);
   await attempt(loadProjectData);
   const first = state.runs[0];
@@ -327,7 +354,7 @@ export async function pickProject(): Promise<void> {
   if (!project) return;
   await loadOverview();
   await selectProject(project.path);
-  set({ inProject: true });
+  set({ inProject: true, view: "workflow" });
 }
 
 /** Takes projects off Home; their folders and run history stay. */
@@ -358,7 +385,7 @@ export async function revealProject(path: string): Promise<void> {
 
 /** Opens a project from Home. */
 export async function openProject(path: string): Promise<void> {
-  set({ page: "workspace", inProject: true });
+  set({ page: "workspace", inProject: true, view: "workflow", picked: null });
   if (path !== state.project) await selectProject(path);
   await attempt(() => api.markProjectOpened(path));
   await loadOverview();
@@ -376,7 +403,7 @@ export function goHome(): void {
 }
 
 export async function selectRun(id: string): Promise<void> {
-  set({ runId: id, detail: null, live: {}, working: {} });
+  set({ runId: id, picked: null, detail: null, live: {}, working: {} });
   await attempt(loadDetail);
 }
 
@@ -646,7 +673,7 @@ export function setDraft(draft: string | null): void {
 
 /** A task Instant Chat suggested: it goes to the open project's command bar to check and start. */
 export function applySuggestion(text: string): void {
-  set({ draft: text, page: "workspace", inProject: state.project !== null, chatOpen: false });
+  set({ draft: text, page: "workspace", inProject: state.project !== null, view: "workflow", chatOpen: false });
 }
 
 /** To the Agents page to let some run commands. The request typed so far waits in the command bar. */

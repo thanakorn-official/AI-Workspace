@@ -15,27 +15,31 @@ import type { TaskStatus } from "../bindings/TaskStatus";
 export const GROUPS: readonly AgentGroup[] = ["easy", "medium", "hard"];
 
 export const LAYOUT = {
-  laneWidth: 300,
-  laneGap: 36,
-  orchestrator: { w: 300, h: 68 },
-  group: { h: 60 },
-  agent: { w: 276, h: 58, indent: 14 },
-  task: { w: 248, h: 50, indent: 42 },
+  laneWidth: 316,
+  laneGap: 40,
+  orchestrator: { w: 340, h: 76 },
+  group: { h: 66 },
+  agent: { w: 292, h: 58, indent: 24 },
+  /** Two lines of title, and the state under them. */
+  task: { w: 268, h: 78, indent: 48 },
   rowGap: 10,
-  groupTop: 132,
+  groupTop: 136,
 } as const;
 
-/** The line that stands for a group's agents with no work in the run. */
+/** An agent with more tasks than this shows the first ones, and those that need a look. */
+const MOST_TASKS = 6;
+
+/** The line that stands for a group's agents with no work in the run, or for tasks left out. */
 const IDLE_HEIGHT = 28;
 
-export type NodeKind = "orchestrator" | "team" | "agent" | "task" | "idle";
+export type NodeKind = "orchestrator" | "team" | "agent" | "task" | "idle" | "more";
 
-/** The lane for tasks no team holds: an agent that was deleted, or work with no agent. */
 /** Every agent on a team, level by level. */
 export function teamAgentIds(team: Team): string[] {
   return team.levels.flatMap((level) => level.agentIds);
 }
 
+/** The lane for tasks no team holds: an agent that was deleted, or work with no agent. */
 export const OTHER_LANE = "other";
 
 const LANE_COLOURS: readonly AgentGroup[] = ["easy", "medium", "hard"];
@@ -55,10 +59,11 @@ export interface TreeNode {
   agentId: string | null;
   taskId: string | null;
   status: AgentStatus | TaskStatus | SessionStatus | "idle";
-  /** Hidden items under a collapsed group or agent, or idle agents folded into one node. */
+  /** Hidden items under a collapsed group or agent, idle agents folded into one node, or tasks left out. */
   hidden: number;
-  /** Agent nodes: tasks the agent holds in the run, shown or not. */
+  /** Team and agent nodes: tasks they hold in the run, shown or not, and how many are finished. */
   children: number;
+  done: number;
   disabled: boolean;
   collapsed: boolean;
   /** An agent the run used that is no longer in the agent list. */
@@ -88,6 +93,8 @@ export interface TreeInput {
   tasks: readonly TaskRow[];
   runStatus: SessionStatus | null;
   collapsed: ReadonlySet<string>;
+  /** Agents all of whose tasks are shown, by the id of their "more" node. */
+  opened?: ReadonlySet<string>;
   /** Show agents with no task in this run. Always true when there are no tasks. */
   showIdle: boolean;
 }
@@ -105,6 +112,8 @@ export function agentStatus(tasks: readonly TaskRow[], runStatus: SessionStatus 
   const has = (statuses: readonly TaskStatus[]) => tasks.some((task) => statuses.includes(task.status));
   if (has(WORKING)) return "running";
   if (has(["reviewing"])) return "review";
+  // Nothing goes on by itself once the run has failed: the failure is what there is to see.
+  if (runStatus === "failed" && has(["failed"])) return "failed";
   if (has(["assigned", "retrying", "changes_requested"])) return "assigned";
   if (runStatus === "paused" && tasks.some((task) => !isFinished(task.status))) return "paused";
   if (has(QUEUED) || has(["awaiting_approval"])) return "waiting";
@@ -138,6 +147,7 @@ export const nodeId = {
   agent: (teamId: string, agentId: string) => `agent:${teamId}/${agentId}`,
   task: (id: string) => `task:${id}`,
   idle: (teamId: string) => `idle:${teamId}`,
+  more: (agentNode: string) => `more:${agentNode}`,
 };
 
 /** The lane and agent an agent node stands for. */
@@ -194,6 +204,14 @@ function dependency(from: TreeNode, to: TreeNode): string {
   return `M ${sx} ${sy} C ${sx + bend} ${sy} ${tx - bend} ${ty} ${tx} ${ty}`;
 }
 
+/** The tasks an agent's box shows: in plan order, never without one that works or failed. */
+export function shownTasks(tasks: readonly TaskRow[]): TaskRow[] {
+  if (tasks.length <= MOST_TASKS) return [...tasks];
+  const urgent = new Set(tasks.filter((task) => isTaskActive(task.status) || task.status === "failed"));
+  let free = Math.max(0, MOST_TASKS - 1 - urgent.size);
+  return tasks.filter((task) => urgent.has(task) || free-- > 0);
+}
+
 export function buildTree(input: TreeInput): Tree {
   const { laneWidth, laneGap, orchestrator: o, group: g, agent: a, task: t, rowGap, groupTop } = LAYOUT;
   const nodes: TreeNode[] = [];
@@ -229,6 +247,7 @@ export function buildTree(input: TreeInput): Tree {
     status: input.runStatus ?? "idle",
     hidden: 0,
     children: 0,
+    done: 0,
     disabled: false,
     collapsed: false,
     missing: false,
@@ -258,6 +277,7 @@ export function buildTree(input: TreeInput): Tree {
       status: "idle",
       hidden: 0,
       children: 0,
+      done: 0,
       disabled: lane.disabled,
       collapsed: collapsedLane,
       missing: false,
@@ -280,6 +300,8 @@ export function buildTree(input: TreeInput): Tree {
     const owned = members.map((member) => inLane.filter((task) => (task.assignedAgentId ?? null) === member.id));
     const laneAll = owned.flat();
     const statuses = owned.map((own) => agentStatus(own, input.runStatus));
+    laneNode.children = laneAll.length;
+    laneNode.done = laneAll.filter((task) => FINISHED.includes(task.status)).length;
     laneNode.status = statuses.includes("running")
       ? "running"
       : statuses.includes("review")
@@ -330,6 +352,7 @@ export function buildTree(input: TreeInput): Tree {
         status: agentNodeStatus(own, input.runStatus),
         hidden: collapsedAgent ? own.length : 0,
         children: own.length,
+        done: own.filter((task) => FINISHED.includes(task.status)).length,
         disabled: member.agent !== null && !member.agent.enabled,
         collapsed: collapsedAgent,
         missing: member.agent === null,
@@ -345,7 +368,9 @@ export function buildTree(input: TreeInput): Tree {
       });
       y += a.h + rowGap;
       if (collapsedAgent) continue;
-      for (const task of own) {
+      const moreId = nodeId.more(agentNodeId);
+      const shown = input.opened?.has(moreId) ? own : shownTasks(own);
+      for (const task of shown) {
         const taskNode: TreeNode = {
           id: nodeId.task(task.taskId),
           kind: "task",
@@ -360,6 +385,7 @@ export function buildTree(input: TreeInput): Tree {
           status: task.status,
           hidden: 0,
           children: 0,
+          done: 0,
           disabled: false,
           collapsed: false,
           missing: false,
@@ -375,6 +401,30 @@ export function buildTree(input: TreeInput): Tree {
           path: elbow(agentNode, taskNode, 14),
         });
         y += t.h + rowGap;
+      }
+      if (shown.length < own.length) {
+        const more: TreeNode = {
+          id: moreId,
+          kind: "more",
+          x: left + t.indent,
+          y,
+          w: t.w,
+          h: IDLE_HEIGHT,
+          group: colour,
+          teamId: lane.id,
+          agentId: member.id,
+          taskId: null,
+          status: "idle",
+          hidden: own.length - shown.length,
+          children: 0,
+          done: 0,
+          disabled: false,
+          collapsed: true,
+          missing: false,
+        };
+        nodes.push(more);
+        edges.push({ id: `${agentNode.id}->${more.id}`, from: agentNode.id, to: more.id, kind: "tree", active: false, path: elbow(agentNode, more, 14) });
+        y += IDLE_HEIGHT + rowGap;
       }
       y += 4;
     }
@@ -393,6 +443,7 @@ export function buildTree(input: TreeInput): Tree {
         status: "idle",
         hidden: idle,
         children: 0,
+        done: 0,
         disabled: false,
         collapsed: true,
         missing: false,

@@ -1,5 +1,5 @@
 /** The Agent Tree: who works on what, live. Drag to move; the mouse wheel (around the pointer) or the buttons zoom. */
-import { ChevronDown, ChevronRight, Eye, EyeOff, Minus, Plus, Scan } from "lucide-react";
+import { ChevronDown, ChevronRight, Eye, EyeOff, Minus, Network, Plus, Scan, Users, Workflow } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { AgentDefinition } from "../bindings/AgentDefinition";
 import type { AgentGroup } from "../bindings/AgentGroup";
@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { following } from "../agents/bulk";
 import { selectTeam, useStore } from "../state/store";
 import { ProviderIcon, StatusChip, modelLabel } from "../ui/common";
-import { buildTree, workflowOf, type TreeNode } from "./tree-model";
+import { buildTree, laneOf, nodeId, workflowOf, type TreeNode } from "./tree-model";
 
 interface View {
   x: number;
@@ -20,7 +20,7 @@ interface View {
 
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 1.6;
-const READABLE_ZOOM = 0.85;
+const READABLE_ZOOM = 1;
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
 export function groupName(group: AgentGroup): string {
@@ -49,16 +49,17 @@ interface NodeProps {
   workflow: string | null;
   onSelect: (id: string) => void;
   onToggle: (id: string) => void;
-  onShowIdle: () => void;
+  /** Shows what a "more" or "idle" line stands for. */
+  onOpen: (node: TreeNode) => void;
 }
 
-function NodeBox({ node, selected, agent, task, team, workflow, onSelect, onToggle, onShowIdle }: NodeProps) {
+function NodeBox({ node, selected, agent, task, team, workflow, onSelect, onToggle, onOpen }: NodeProps) {
   const style = { left: node.x, top: node.y, width: node.w, height: node.h };
-  if (node.kind === "idle") {
+  if (node.kind === "idle" || node.kind === "more") {
     return (
-      <button type="button" className="node-idle" style={style} onClick={onShowIdle} title={t("tree.showIdle")}>
+      <button type="button" className="node-idle" data-kind={node.kind} style={style} onClick={() => onOpen(node)} title={t(node.kind === "idle" ? "tree.showIdle" : "tree.showTasks")}>
         <Plus size={13} aria-hidden="true" />
-        {t("tree.idleAgents", { count: node.hidden })}
+        {t(node.kind === "idle" ? "tree.idleAgents" : "tree.moreTasks", { count: node.hidden })}
       </button>
     );
   }
@@ -87,8 +88,8 @@ function NodeBox({ node, selected, agent, task, team, workflow, onSelect, onTogg
     if (node.collapsed && node.hidden > 0) sub = t("tree.hiddenTasks", { count: node.hidden });
   } else {
     title = task?.task.title ?? node.taskId ?? "";
-    sub = task && task.attempt > 1 ? t("tree.attempt", { attempt: task.attempt }) : "";
   }
+  const chip = node.kind !== "team" && node.status !== "idle" && <StatusChip status={node.status} />;
   return (
     <div
       className={`node node-${node.kind}`}
@@ -98,14 +99,18 @@ function NodeBox({ node, selected, agent, task, team, workflow, onSelect, onTogg
       data-disabled={node.disabled || undefined}
       style={style}
     >
-      <button type="button" className="node-main" aria-pressed={selected} onClick={() => onSelect(node.id)}>
-        {node.kind === "orchestrator" && agent && <ProviderIcon provider={agent.providerId} size={18} />}
-        {node.kind === "agent" && agent && <ProviderIcon provider={agent.providerId} size={14} />}
+      <button type="button" className="node-main" aria-pressed={selected} title={title} onClick={() => onSelect(node.id)}>
+        {node.kind === "orchestrator" && (workflow === null ? <Network size={22} aria-hidden="true" /> : <Workflow size={22} aria-hidden="true" />)}
+        {node.kind === "team" && <Users size={19} aria-hidden="true" />}
+        {node.kind === "agent" && agent && <ProviderIcon provider={agent.providerId} size={20} />}
         <span className="node-text">
           <span className="node-title">{title}</span>
-          {sub && <span className="node-sub">{sub}</span>}
+          {sub && node.kind !== "agent" && <span className="node-sub">{sub}</span>}
+          {node.kind === "agent" && <span className="node-state">{chip}<span className="node-sub">{sub}</span></span>}
+          {node.kind === "task" && <span className="node-state">{chip}{task && task.attempt > 1 && <span className="node-sub">{t("tree.attempt", { attempt: task.attempt })}</span>}</span>}
         </span>
-        {node.kind !== "team" && node.status !== "idle" && <StatusChip status={node.status} />}
+        {node.kind === "team" && node.children > 0 && <span className="node-count" title={t("go.count", { done: node.done, total: node.children })}>{node.done}/{node.children}</span>}
+        {node.kind === "orchestrator" && chip}
       </button>
       {canCollapse && (
         <button
@@ -129,6 +134,8 @@ export function AgentTree({ selected, onSelect }: { selected: string | null; onS
   const detail = useStore((state) => state.detail);
   const runId = useStore((state) => state.runId);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  /** Agents all of whose tasks are shown. */
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [showIdle, setShowIdle] = useState(false);
   const [view, setView] = useState<View>({ x: 24, y: 24, k: 1 });
   const canvas = useRef<HTMLDivElement>(null);
@@ -139,8 +146,8 @@ export function AgentTree({ selected, onSelect }: { selected: string | null; onS
   const workflow = workflowOf(detail);
   const root = workflow === null ? orchestrator : null;
   const tree = useMemo(
-    () => buildTree({ orchestrator: root, agents, teams, tasks, runStatus, collapsed, showIdle }),
-    [root, agents, teams, tasks, runStatus, collapsed, showIdle],
+    () => buildTree({ orchestrator: root, agents, teams, tasks, runStatus, collapsed, opened, showIdle }),
+    [root, agents, teams, tasks, runStatus, collapsed, opened, showIdle],
   );
   const agentById = useMemo(() => new Map(agents.map((agent) => [agent.id, following(agent, orchestrator)])), [agents, orchestrator]);
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.taskId, task])), [tasks]);
@@ -178,19 +185,46 @@ export function AgentTree({ selected, onSelect }: { selected: string | null; onS
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
-    let width = element.clientWidth;
-    let height = element.clientHeight;
+    let width = window.innerWidth;
+    let height = window.innerHeight;
     const observer = new ResizeObserver(() => {
-      // Hidden (another tab is open): nothing to fit, and the view the user chose stays.
+      // Hidden (another page is open): nothing to fit, and the view the user chose stays.
       if (element.clientWidth === 0) return;
-      if (element.clientWidth === width && element.clientHeight === height && !fitPending.current) return;
-      width = element.clientWidth;
-      height = element.clientHeight;
+      // The details opening beside the tree make it narrower too; that must not move what the user looks at.
+      if (window.innerWidth === width && window.innerHeight === height && !fitPending.current) return;
+      width = window.innerWidth;
+      height = window.innerHeight;
       fitRef.current();
     });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+
+  // What is picked is in sight: folded lines around it open, and the tree moves only when it lies outside.
+  useLayoutEffect(() => {
+    const element = canvas.current;
+    if (!selected || !element || element.clientWidth === 0) return;
+    const node = tree.nodes.find((item) => item.id === selected);
+    if (!node) {
+      const task = tasks.find((item) => nodeId.task(item.taskId) === selected);
+      if (!task) return;
+      const lane = laneOf(task, teams);
+      const holder = nodeId.agent(lane, task.assignedAgentId ?? "unassigned");
+      setCollapsed((current) => new Set([...current].filter((id) => id !== holder && id !== nodeId.team(lane))));
+      setOpened((current) => new Set([...current, nodeId.more(holder)]));
+      return;
+    }
+    const pad = 20;
+    /** How far to move so that this stretch of the tree lies inside the window. */
+    const into = (start: number, length: number, room: number) => (start < pad ? pad - start : start + length > room - pad ? Math.max(room - pad - start - length, pad - start) : 0);
+    setView((current) => {
+      const x = into(current.x + node.x * current.k, node.w * current.k, element.clientWidth);
+      const y = into(current.y + node.y * current.k, node.h * current.k, element.clientHeight);
+      return x === 0 && y === 0 ? current : { ...current, x: current.x + x, y: current.y + y };
+    });
+    // Only when something else is picked, or its folded lines have just opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, opened, collapsed]);
 
   const zoomAt = (factor: number, cx?: number, cy?: number) => {
     const element = canvas.current;
@@ -222,7 +256,7 @@ export function AgentTree({ selected, onSelect }: { selected: string | null; onS
   }, []);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || (event.target as HTMLElement).closest(".node, .canvas-tools")) return;
+    if (event.button !== 0 || (event.target as HTMLElement).closest(".node, .node-idle, .canvas-tools")) return;
     drag.current = { x: event.clientX, y: event.clientY, view };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -272,7 +306,7 @@ export function AgentTree({ selected, onSelect }: { selected: string | null; onS
               workflow={workflow}
               onSelect={onSelect}
               onToggle={toggle}
-              onShowIdle={() => setShowIdle(true)}
+              onOpen={(line) => (line.kind === "idle" ? setShowIdle(true) : setOpened((current) => new Set([...current, line.id])))}
             />
           ))}
         </div>

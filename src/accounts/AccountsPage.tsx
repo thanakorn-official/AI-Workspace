@@ -1,6 +1,6 @@
 /** AI accounts: the CLIs the agents work through, the accounts they are signed in with, what is left of each, and who takes over. */
 import { ArrowDown, ArrowUp, ExternalLink, LogIn, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../api";
 import type { ModelInfo } from "../bindings/ModelInfo";
 import type { PriorityEntry } from "../bindings/PriorityEntry";
@@ -10,36 +10,8 @@ import type { Usage } from "../bindings/Usage";
 import { t } from "../i18n";
 import { rustText } from "../i18n/rust-text";
 import { attempt, notify, openNoahProgram } from "../state/store";
-import { Confirm, ProviderIcon, formatTime, providerName } from "../ui/common";
-
-/** One limit: how much of it is used, as a percentage and a bar. */
-function MeterRow({ label, percent, resets, children }: { label: string; percent: number; resets?: string | null; children?: ReactNode }) {
-  const used = Math.round(percent);
-  return (
-    <div className="meter-row">
-      <span className="meter-label">{label}</span>
-      <span className="meter-value" title={t("cli.used", { percent: used })}>{used}%</span>
-      <meter min={0} max={100} low={70} high={90} optimum={0} value={used} aria-label={label}>{used}%</meter>
-      {resets && <span className="hint">{t("cli.resets", { time: resets })}</span>}
-      {children}
-    </div>
-  );
-}
-
-const when = (seconds: number) => formatTime(new Date(seconds * 1000).toISOString());
-
-function UsageView({ usage }: { usage: Usage }) {
-  return (
-    <div className="usage">
-      {usage.plan && <p className="hint">{t("cli.plan", { plan: usage.plan })}</p>}
-      {usage.limitReached && <p className="inline-alert" data-tone="danger">{t("cli.limitReached")}</p>}
-      {usage.windows.map((window) => (
-        <MeterRow key={window.id} label={rustText(window.label)} percent={window.usedPercent} resets={window.resetsAt ? when(window.resetsAt) : window.resetsLabel} />
-      ))}
-      {usage.windows.length === 0 && <p className="hint">{t("cli.noUsage")}</p>}
-    </div>
-  );
-}
+import { Confirm, ProviderIcon, providerName } from "../ui/common";
+import { UsageView } from "./UsageView";
 
 /** The CLI's accounts: pick the one NOAH uses, add one, sign in to it, or remove it. */
 function Accounts({ status, onChanged, onSignIn }: { status: ProviderStatus; onChanged: () => void; onSignIn: () => void }) {

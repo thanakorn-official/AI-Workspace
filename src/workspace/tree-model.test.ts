@@ -102,6 +102,26 @@ describe("agent tree", () => {
     expect(agentStatus([task("a", "x", "cancelled")], "cancelled")).toBe("idle");
   });
 
+  it("counts a team's finished tasks, and shows the failure once the run has failed", () => {
+    const tasks = [task("a", "writer", "completed", "web"), task("b", "writer", "failed", "web"), task("c", "writer", "ready", "web")];
+    const tree = buildTree(input({ tasks, runStatus: "failed" }));
+    expect(tree.nodes.find((node) => node.id === nodeId.team("web"))).toMatchObject({ done: 1, children: 3 });
+    expect(agentStatus(tasks, "failed")).toBe("failed");
+    expect(agentStatus(tasks, "executing")).toBe("waiting");
+  });
+
+  it("folds the tasks of a busy agent, but never one that works or failed", () => {
+    const tasks = Array.from({ length: 12 }, (_, index) => task(`t${index}`, "writer", index === 10 ? "running" : index === 11 ? "failed" : "completed", "web"));
+    const agent = nodeId.agent("web", "writer");
+    const folded = buildTree(input({ tasks, runStatus: "executing" }));
+    const shown = folded.nodes.filter((node) => node.kind === "task").map((node) => node.taskId);
+    expect(shown).toEqual(["t0", "t1", "t2", "t10", "t11"]);
+    expect(folded.nodes.find((node) => node.id === nodeId.more(agent))?.hidden).toBe(7);
+    const opened = buildTree(input({ tasks, runStatus: "executing", opened: new Set([nodeId.more(agent)]) }));
+    expect(opened.nodes.filter((node) => node.kind === "task")).toHaveLength(12);
+    expect(opened.nodes.some((node) => node.kind === "more")).toBe(false);
+  });
+
   it("never overlaps two boxes in a lane", () => {
     const tasks = ["a", "b", "c"].map((id) => task(id, "writer", "completed", "web"));
     const tree = buildTree(input({ tasks, showIdle: true }));

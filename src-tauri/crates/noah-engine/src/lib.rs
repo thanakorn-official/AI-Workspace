@@ -45,7 +45,9 @@ use futures_util::stream::FuturesUnordered;
 use noah_core::agents::ProviderId;
 use noah_core::agents::{AUTO_MODEL, AgentDefinition, AgentGroup, GroupPolicy, OutputKind};
 use noah_core::project_key;
-use noah_core::results::{AgentResult, InvocationKind, PlanResult, Priority, Verdict};
+use noah_core::results::{
+    AgentResult, CriterionResult, InvocationKind, PlanResult, Priority, Verdict,
+};
 use noah_core::routing::{call_kind, can_run_commands, pick_reviewer, pick_worker, team_for};
 use noah_core::setup::RunSetup;
 use noah_core::shared::NoteDraft;
@@ -385,6 +387,8 @@ enum Acceptance {
     Accepted {
         after: String,
         changes: Vec<Change>,
+        /// What the last reviewer said about each point of the task; empty without a review.
+        criteria: Vec<CriterionResult>,
     },
     Rejected(String),
 }
@@ -1776,20 +1780,29 @@ impl<C: AgentCaller> Engine<C> {
                             &mut status,
                         )
                         .await?;
+                    let mut met = Vec::new();
                     let review = match acceptance {
                         Acceptance::Rejected(reason) => Some(reason),
-                        // Work done in a worktree goes into the project folder now.
-                        Acceptance::Accepted { after, changes } if lane.is_some() => {
-                            self.merge(repo, &base, &after, changes).await?
+                        Acceptance::Accepted {
+                            after,
+                            changes,
+                            criteria,
+                        } => {
+                            met = criteria;
+                            // Work done in a worktree goes into the project folder now.
+                            if lane.is_some() {
+                                self.merge(repo, &base, &after, changes).await?
+                            } else {
+                                None
+                            }
                         }
-                        Acceptance::Accepted { .. } => None,
                     };
                     if review.is_none() {
                         self.db(|store| {
                             store.set_task_output(
                                 id,
                                 task_id,
-                                &json!({ "summary": worker.summary, "agentId": agent.id }),
+                                &json!({ "summary": worker.summary, "agentId": agent.id, "criteria": met }),
                             )?;
                             store.finish_attempt(id, task_id, number, "completed", "")
                         })?;
@@ -1972,7 +1985,11 @@ impl<C: AgentCaller> Engine<C> {
             return Ok(Acceptance::Rejected(problem));
         }
         if !policy.review && !policy.orchestrator_signoff {
-            return Ok(Acceptance::Accepted { after, changes });
+            return Ok(Acceptance::Accepted {
+                after,
+                changes,
+                criteria: Vec::new(),
+            });
         }
 
         let changed: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
@@ -2006,6 +2023,7 @@ impl<C: AgentCaller> Engine<C> {
         }
         self.set_task(row, TaskStatus::Reviewing, Some(&agent.id), "Under review")?;
         *status = TaskStatus::Reviewing;
+        let mut criteria = Vec::new();
         for (reviewer, step) in reviewers {
             let result = self
                 .call(
@@ -2021,6 +2039,11 @@ impl<C: AgentCaller> Engine<C> {
                     None,
                 )
                 .await;
+            if let Ok(AgentResult::Review(review)) = &result
+                && !review.acceptance_criteria.is_empty()
+            {
+                criteria = review.acceptance_criteria.clone();
+            }
             match result {
                 Ok(AgentResult::Review(review)) if review.verdict == Verdict::Pass => {}
                 Ok(AgentResult::Review(review)) => {
@@ -2039,6 +2062,9 @@ impl<C: AgentCaller> Engine<C> {
                         &review.summary,
                     )?;
                     *status = TaskStatus::ChangesRequested;
+                    // The window shows which points are still open.
+                    let output = json!({ "criteria": criteria });
+                    self.db(|store| store.set_task_output(id, &row.task_id, &output))?;
                     return Ok(Acceptance::Rejected(format!(
                         "The {step} asked for changes: {} {}",
                         review.summary,
@@ -2057,7 +2083,11 @@ impl<C: AgentCaller> Engine<C> {
                 }
             }
         }
-        Ok(Acceptance::Accepted { after, changes })
+        Ok(Acceptance::Accepted {
+            after,
+            changes,
+            criteria,
+        })
     }
 
     /// What a workflow step is given: the run's request, its own task, and (if the step wants them)

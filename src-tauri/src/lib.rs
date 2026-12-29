@@ -387,6 +387,7 @@ pub fn run() {
             chat::chat_clear,
             programs::open_noah_program,
             tokens::token_report,
+            tokens::work_usage,
             updates::auto_update,
             updates::set_auto_update,
             updates::self_update_state,

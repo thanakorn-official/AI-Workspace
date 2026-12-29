@@ -5,12 +5,14 @@ mod legacy;
 mod library;
 mod runs;
 mod shared;
+mod work;
 
 pub use backup::{BackupInfo, inspect_backup, replace_with_backup};
 pub use legacy::{ImportReport, LegacySources, import_legacy};
 pub use library::ChatMessage;
 pub use runs::{NewSession, SessionRow, TaskRow};
 pub use shared::{NewNote, NoteFile, SharedNote};
+pub use work::WorkUse;
 
 use noah_core::agents::{AgentDefinition, default_agents, default_icon};
 use noah_core::project_key;
