@@ -1,7 +1,7 @@
 //! Opens the NOAH programs that do what AI Workspace leaves to them: NOAH connects AI providers and
 //! installs programs, Chat answers questions that belong to no project, and Cast connects PCs.
 
-use crate::{CommandError, CommandResult};
+use crate::{CommandError, CommandResult, fail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -81,9 +81,37 @@ pub fn open_noah_program(program: NoahProgram) -> CommandResult<Opened> {
         .map_err(|error| CommandError(format!("The program could not be opened: {error}")))
 }
 
+/// Opens a page an answer links to, in the user's browser. Only pages: a link must not start a program.
+#[tauri::command]
+pub fn open_link(url: String) -> CommandResult<()> {
+    if !is_page(&url) {
+        return fail("This link does not lead to a web page.");
+    }
+    tauri_plugin_opener::open_url(url, None::<&str>)
+        .map_err(|error| CommandError(format!("The link could not be opened: {error}")))
+}
+
+fn is_page(url: &str) -> bool {
+    tauri::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_web_pages_are_opened() {
+        assert!(is_page("https://example.com/a?b=1,2#c"));
+        for no in [
+            "file:///C:/Windows/System32/calc.exe",
+            "ms-settings:",
+            "C:\\a.exe",
+            "javascript:1",
+            "",
+        ] {
+            assert!(!is_page(no), "{no}");
+        }
+    }
 
     #[test]
     fn a_program_opens_itself_or_noah_which_can_install_it() {

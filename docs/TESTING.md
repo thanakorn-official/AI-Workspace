@@ -108,6 +108,7 @@ What it checks:
    - the first run asks about the project in three steps, with the signed-in account filled in; the answers are kept and
      later runs do not ask;
    - Go counts the finished tasks, and a note an agent left is in Shared notes;
+   - what is not as usual for the next run stands under the box, and its X makes it so again;
    - the tree updates live through planning, working, review and done;
    - the files are written;
    - the project's menu names its pages, and picking a task in the tree, the list, Tasks or the finder opens
@@ -116,10 +117,11 @@ What it checks:
    - the details show what to do, the points the reviewer let through, the result and the history;
    - Undo run leaves `git status` clean.
 3. **Workflow drawn in the editor:**
+   - its steps are changed beside the drawing, it gets a name, and leaving it unsaved asks first;
    - the review answers "needs changes" and the fix route runs;
    - Details shows the verdict and findings;
    - Activity names steps, not ids.
-4. **Instant Chat:** the answer streams in, and the suggested task lands in the command bar.
+4. **Ask:** the answer streams in, and the suggested task lands in the box for the next one.
    "Open Chat" starts the Chat program, a stand-in in the temporary folder. The three CLIs can be
    picked, and each keeps its model.
    **Usage:** AI accounts shows Claude Code's percentages without a click.
@@ -128,15 +130,15 @@ What it checks:
    **Side by side:** two independent tasks work at the same time, their work stays out of the
    project until it is checked, both files arrive, and no worktree is left.
    **Failing tasks:** in one run a check finds no file, a change lands outside the allowed paths, the
-   CLI exits with an error, a review keeps refusing, and one task needs a failed one. Progress and
-   Details name each reason, in English and in Thai; only the good task's file stays; Retry finishes
+   CLI exits with an error, a review keeps refusing, and one task needs a failed one. The Tasks page and
+   the details name each reason, in English and in Thai; only the good task's file stays; Retry finishes
    the rest without running the good task again.
-   **Steps:** Progress lists what an agent did in order: its words, a file read (with its number of
+   **Steps:** the Tasks page lists what an agent did in order: its words, a file read (with its number of
    lines, never its contents), a file written with the change, and a command with what it was for,
    IN and OUT.
    **Following the Orchestrator:** an agent set to it hides its own model, says so on its card, and
    stops when a CLI is picked again.
-   **Commands nobody can run:** with the option on and no agent with the tool, the command bar warns;
+   **Commands nobody can run:** with the option on and no agent with the tool, the box for the task warns;
    a task that needs a command stops with no attempt used; its button leads to the agents and keeps
    the typed request; once one agent has the tool, the warning goes and Retry gives it the task.
 6. **Crash:** `noah.exe` is killed mid-task. On the next start the run waits as Paused, the
@@ -152,9 +154,16 @@ What it checks:
    - the export holds the runs and chat;
    - the restore asks first, says what the backup holds, brings back a deleted workflow, and keeps
      the replaced data in `backups/`.
-9. No errors in the window's console, and no `noah-call-*` folder added to the user's Temp.
+9. **AI team:** agents and teams are made, changed beside the list, one by one and several at once, and taken
+   away after a question; a role of the user's own is kept; a list imported from a CSV file asks first.
+   **Projects:** taking one off the list can be undone, and the Recycle Bin asks first (it gets one folder this
+   test made).
+10. **Any window:** no page is wider than its window at a display scale of 125%, from 700 to 1280 px, and what the
+    keyboard reaches in a low window is not under the buttons that stay.
+11. No errors in the window's console, and no `noah-call-*` folder added to the user's Temp.
 
-Run it after `pnpm tauri build --no-bundle` (or a full build). `NOAH_E2E_KEEP=1` keeps the
+Run it after `pnpm tauri build --no-bundle` (or a full build). It takes about five minutes and opens a window;
+leave the keyboard and mouse alone meanwhile, or run it on a desktop of its own. `NOAH_E2E_KEEP=1` keeps the
 temporary folder and screenshots. `NOAH_E2E_APP=<path to noah.exe>` runs the test (and
 `shots.mjs`) against another build, for example one made with `CARGO_TARGET_DIR` while an open
 AI Workspace window holds `target/release/noah.exe`.
@@ -164,13 +173,13 @@ AI Workspace window holds `target/release/noah.exe`.
 Two windows of the built app stand in for two PCs, each with its own data folder and name. A stand-in for
 Cast (`cargo build -p noah-peers --example two_casts`) connects them inside this PC, so nothing reaches the
 network. No CLI runs. It checks that:
-- the page says that Cast is needed, and nothing is shared until it is ticked;
+- the page says that Cast is needed, and nothing is shared until it is switched on;
 - a project with two repositories is copied with its history, its uncommitted change and its memory, and
   without ignored files;
 - one press brings the other PC's work over, undo takes files and branch back, and it can be pulled again;
 - changes of both PCs in one file are put together, and the same line asks first and changes nothing until
   then;
-- unticking a project, or taking the right back in Cast, cuts the other PC off, and the page says why.
+- switching a project off, or taking the right back in Cast, cuts the other PC off, and the page says why.
 
 The real Cast, a network and a VPN need two PCs and are checked by hand.
 
@@ -179,7 +188,11 @@ The real Cast, a network and a VPN need two PCs and are checked by hand.
 Not a test. After `NOAH_E2E_KEEP=1 pnpm e2e`, run
 `node scripts/e2e/shots.mjs <kept folder> [en|th]`: it opens the built app on that folder's data,
 with only the fake CLI and Git in reach as in the end-to-end test, and saves every page in light
-and dark at 1280×800 and 1920×1080 to the folder's `review` subfolder. Delete the folder after.
+and dark at five widths from 420 to 1920 px to the folder's `review` subfolder. It also names controls without a
+name, words that are cut off, pages wider than their window and, in Thai, words left in Latin letters. Its head
+says how to take fewer. Delete the folder after.
+
+`node scripts/cdp-screens.mjs <folder> [port]` does the same for a window that `pnpm tauri dev` has open.
 
 ## Installer test (`scripts/e2e/installer.mjs`)
 

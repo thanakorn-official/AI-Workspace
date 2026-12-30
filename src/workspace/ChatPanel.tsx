@@ -2,25 +2,19 @@
  * Instant Chat: ask one CLI about the project without starting a run. The CLI only reads; when the
  * user does not let it read the project, it starts in an empty folder.
  */
-import { ArrowUpRight, FolderOpen, MessageCircle, MessageSquarePlus, ArrowUp, Square } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Bubble, Button, Empty, IconButton, Latest, Moai, Select, Switch, Thinking, useFollow } from "@noah/ui";
+import { Markdown } from "@noah/ui/markdown";
+import { ArrowDown, ArrowUp, Check, Copy, FolderOpen, MessageSquarePlus, Square, SquareArrowOutUpRight } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api } from "../api";
 import type { ChatMessage } from "../bindings/ChatMessage";
 import type { ModelInfo } from "../bindings/ModelInfo";
-import type { ProviderId } from "../bindings/ProviderId";
-import { api } from "../api";
-import { t } from "../i18n";
-import { TokenNote } from "../tokens/TokenNote";
 import type { TokenUse } from "../bindings/TokenUse";
+import { t } from "../i18n";
 import { rustText } from "../i18n/rust-text";
-import { applySuggestion, clearChat, CLIS, isCli, openNoahProgram, pickProject, sendChat, setChatCli, stopChat, useStore } from "../state/store";
-import { Confirm, ProviderIcon, formatClock, modelLabel, providerName } from "../ui/common";
-import { Select } from "../ui/Select";
-
-/** Whether the CLI may read the project's files; kept between visits, set on the chat page. */
-export function useChatShare(): [boolean, (value: boolean) => void] {
-  const [share, setShare] = useState(() => localStorage.getItem("noah.chat.share") === "true");
-  return [share, (value) => { setShare(value); localStorage.setItem("noah.chat.share", String(value)); }];
-}
+import { applySuggestion, clearChat, CLIS, isCli, openLink, openNoahProgram, pickProject, sendChat, setChatCli, stopChat, useStore } from "../state/store";
+import { TokenNote } from "../tokens/TokenNote";
+import { Confirm, ProviderLogo, formatClock, modelLabel, modelOptions, providerName } from "../ui/common";
 
 interface Meta {
   tokens?: TokenUse;
@@ -29,15 +23,17 @@ interface Meta {
   suggestedTask?: string | null;
 }
 
-/** The CLI that answers, with its mark. */
-function Answerer({ cli, model }: { cli: ProviderId; model?: string }) {
-  const name = providerName(cli);
-  return (
-    <span className="inline-icon">
-      <ProviderIcon provider={cli} />
-      {model === undefined ? name : t("chat.answeredBy", { cli: name, model })}
-    </span>
-  );
+/** Whether the CLI may read the project's files; kept between visits. */
+function useShare(): [boolean, (value: boolean) => void] {
+  const [share, setShare] = useState(() => localStorage.getItem("noah.chat.share") === "true");
+  return [share, (value) => { setShare(value); localStorage.setItem("noah.chat.share", String(value)); }];
+}
+
+
+function Answer({ text }: { text: string }) {
+  // The page is drawn afresh in another language, so the words stay the same for as long as this is here.
+  const copy = useMemo(() => ({ name: t("chat.copy"), done: t("chat.copied"), icon: Copy, doneIcon: Check }), []);
+  return <Markdown text={text} copy={copy} onLink={openLink} />;
 }
 
 /** Shown until the first words come, with the time so far: a busy service can take a while. */
@@ -49,35 +45,48 @@ function Waiting() {
     return () => clearInterval(timer);
   }, []);
   // The list reads out new text; the ticking seconds are for the eye only.
-  return <>{t("chat.writing")}{seconds >= 3 && <span className="hint" aria-hidden="true"> {t("chat.seconds", { count: seconds })}</span>}</>;
+  return <Thinking>{t("chat.writing")}{seconds >= 3 && <span aria-hidden="true"> {t("chat.seconds", { count: seconds })}</span>}</Thinking>;
 }
 
 function Message({ message }: { message: ChatMessage }) {
   const meta = message.meta as Meta;
+  if (message.role === "user") return <li data-role="user"><Bubble title={formatClock(message.createdAt)}>{message.text}</Bubble></li>;
   const suggestion = typeof meta.suggestedTask === "string" && meta.suggestedTask.trim() !== "" ? meta.suggestedTask : null;
+  const cli = meta.providerId && isCli(meta.providerId) ? meta.providerId : null;
   return (
-    <li className="chat-message" data-role={message.role}>
-      <div className="chat-meta">
-        {message.role === "user" ? (
-          <span>{t("chat.you")}</span>
-        ) : meta.providerId && isCli(meta.providerId) ? (
-          <Answerer cli={meta.providerId} model={modelLabel(meta.modelId ?? "auto")} />
-        ) : null}
-        <time dateTime={message.createdAt}>{formatClock(message.createdAt)}</time>
-        {meta.tokens && <TokenNote use={meta.tokens} />}
-      </div>
-      <p className="chat-text">{message.role === "error" ? rustText(message.text) : message.text}</p>
+    <li data-role={message.role}>
+      {message.role === "error" ? <p className="ui-problem">{rustText(message.text)}</p> : <Answer text={message.text} />}
       {suggestion && (
-        <div className="chat-suggestion">
-          <p><strong>{t("chat.suggested")}</strong> {suggestion}</p>
-          <button type="button" onClick={() => applySuggestion(suggestion)}><ArrowUpRight size={15} aria-hidden="true" />{t("chat.useSuggested")}</button>
+        <div className="suggestion">
+          <p><b>{t("chat.suggested")}</b> {suggestion}</p>
+          <Button small onClick={() => applySuggestion(suggestion)}>{t("chat.useSuggested")}</Button>
         </div>
       )}
+      <p className="by">
+        {cli && <span className="with-logo"><ProviderLogo provider={cli} size={15} />{providerName(cli)}{meta.modelId && meta.modelId !== "auto" && ` ${modelLabel(meta.modelId)}`}</span>}
+        <time dateTime={message.createdAt}>{formatClock(message.createdAt)}</time>
+        {meta.tokens && <TokenNote use={meta.tokens} />}
+      </p>
     </li>
   );
 }
 
-export function ChatPanel({ share, onShare, picker = false }: { share: boolean; onShare?: (value: boolean) => void; picker?: boolean }) {
+/** Beside the name of the chat, once something was said: forgets it all and begins again. */
+export function NewChat({ bare }: { bare?: boolean }) {
+  const some = useStore((state) => state.project !== null && state.chat.length > 0);
+  const sending = useStore((state) => state.chatSending);
+  const [asking, setAsking] = useState(false);
+  if (!some) return null;
+  const button = { id: "chat-new", icon: MessageSquarePlus, disabled: sending, onClick: () => setAsking(true) };
+  return (
+    <>
+      {bare ? <IconButton small kind="quiet" {...button} name={t("chat.clear")} /> : <Button short {...button}>{t("chat.clear")}</Button>}
+      {asking && <Confirm danger title={t("chat.clearTitle")} does={t("chat.clearConfirm")} onConfirm={() => { setAsking(false); void clearChat(); }} onCancel={() => setAsking(false)}>{t("chat.clearBody")}</Confirm>}
+    </>
+  );
+}
+
+export function ChatPanel() {
   const project = useStore((state) => state.project);
   const messages = useStore((state) => state.chat);
   const sending = useStore((state) => state.chatSending);
@@ -89,21 +98,23 @@ export function ChatPanel({ share, onShare, picker = false }: { share: boolean; 
   const model = picked[cli] ?? localStorage.getItem(modelSetting) ?? "auto";
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [text, setText] = useState("");
-  const [askClear, setAskClear] = useState(false);
-  const list = useRef<HTMLOListElement>(null);
-  const ids = useId();
+  const [share, setShare] = useShare();
+  const asked = messages.findLastIndex((message) => message.role === "user");
+  const { talk, far, toEnd } = useFollow<HTMLDivElement>(`${project} ${asked}`, [messages, sending, stream]);
+  const field = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     let current = true;
     setModels([]);
-    void api.providerModels(cli).then((list) => { if (current) setModels(list); }, () => undefined);
+    void api.providerModels(cli).then((found) => { if (current) setModels(found); }, () => undefined);
     return () => { current = false; };
   }, [cli]);
-
-  useEffect(() => {
-    const element = list.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, [messages, stream]);
+  // As tall as its text; the style sheet sets the limit.
+  useLayoutEffect(() => {
+    if (!field.current) return;
+    field.current.style.height = "auto";
+    field.current.style.height = `${field.current.scrollHeight}px`;
+  }, [text]);
 
   const send = async () => {
     const message = text.trim();
@@ -115,82 +126,42 @@ export function ChatPanel({ share, onShare, picker = false }: { share: boolean; 
 
   if (!project) {
     return (
-      <div className="chat chat-no-project">
-        <p>{t("chat.noProject")}</p>
-        <div className="cli-actions">
-          <button type="button" className="button-primary" onClick={() => void pickProject()}><FolderOpen size={15} aria-hidden="true" />{t("workspace.chooseFolder")}</button>
-          <button type="button" onClick={() => void openNoahProgram("chat")}><MessageCircle size={15} aria-hidden="true" />{t("chat.openChat")}</button>
-        </div>
-      </div>
+      <Empty picture={<Moai of="workspace" size={96} />} title={t("chat.noProject")} text={t("chat.noProjectHint")}>
+        <Button kind="primary" icon={FolderOpen} onClick={() => void pickProject()}>{t("workspace.chooseFolder")}</Button>
+        <Button icon={SquareArrowOutUpRight} onClick={() => void openNoahProgram("chat")}>{t("chat.openChat")}</Button>
+      </Empty>
     );
   }
-
   return (
-    <div className="chat">
-      <ol ref={list} className="chat-messages" aria-live="polite" aria-busy={sending}>
-        {messages.length === 0 && !sending && <li className="hint chat-empty">{t("chat.empty")}</li>}
-        {messages.map((message) => <Message key={message.id} message={message} />)}
-        {sending && (
-          <li className="chat-message" data-role="assistant" data-writing="">
-            <div className="chat-meta"><Answerer cli={cli} /></div>
-            <p className="chat-text">{stream || <Waiting />}</p>
-          </li>
+    <div className="chat" id="chat">
+      <div ref={talk} className="chat-list" role="log" tabIndex={0} aria-label={t("chat.messages")} aria-busy={sending}>
+        {messages.length === 0 && !sending ? <div className="chat-empty"><Moai of="workspace" size={72} /><p>{t("chat.empty")}</p></div> : (
+          <ol>
+            {messages.map((message) => <Message key={message.id} message={message} />)}
+            {sending && <li data-role="assistant" data-writing="">{stream ? <Answer text={stream} /> : <Waiting />}</li>}
+          </ol>
         )}
-      </ol>
-      <form className="chat-compose" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-        <div className="chat-card">
-          <label htmlFor={`${ids}-text`} className="visually-hidden">{t("chat.label")}</label>
-          <textarea
-            id={`${ids}-text`}
-            rows={2}
-            value={text}
-            maxLength={20_000}
-            placeholder={t("chat.placeholder")}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              // Enter sends; Shift+Enter makes a new line. Not while an input method is composing a word.
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                void send();
-              }
-            }}
-          />
-          <div className="chat-actions">
-            <button type="button" className="chat-tool" disabled={sending || messages.length === 0} onClick={() => setAskClear(true)} title={t("chat.clear")} aria-label={t("chat.clear")}><MessageSquarePlus size={16} aria-hidden="true" /></button>
-            {picker ? (
-              <>
-                <label htmlFor={`${ids}-source`} className="visually-hidden">{t("chat.source")}</label>
-                <Select id={`${ids}-source`} className="chat-pick" value={cli} disabled={sending} onChange={(event) => { if (isCli(event.target.value)) setChatCli(event.target.value); }}>
-                  {CLIS.map((item) => <option key={item} value={item}>{providerName(item)}</option>)}
-                </Select>
-                <label htmlFor={`${ids}-model`} className="visually-hidden">{t("chat.model")}</label>
-                <Select id={`${ids}-model`} className="chat-pick" value={model} disabled={sending} onChange={(event) => { setPicked({ ...picked, [cli]: event.target.value }); localStorage.setItem(modelSetting, event.target.value); }}>
-                  <option value="auto">{t("model.auto")}</option>
-                  {models.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                  {model !== "auto" && !models.some((item) => item.id === model) && <option value={model}>{model}</option>}
-                </Select>
-              </>
-            ) : (
-              <span className="hint">{t("chat.answeredBy", { cli: providerName(cli), model: modelLabel(model) })}</span>
-            )}
-            {onShare && (
-              <label className="chat-share" title={t("chat.shareHint")}>
-                <input type="checkbox" checked={share} onChange={(event) => onShare(event.target.checked)} />
-                <span>{t("chat.share")}</span>
-              </label>
-            )}
-            <span className="spacer" />
-            {sending ? (
-              <button type="button" className="chat-send" onClick={() => void stopChat()} title={t("chat.stop")} aria-label={t("chat.stop")}><Square size={14} aria-hidden="true" /></button>
-            ) : (
-              <button type="submit" className="chat-send" disabled={text.trim() === ""} title={t("chat.send")} aria-label={t("chat.send")}><ArrowUp size={17} aria-hidden="true" /></button>
-            )}
-          </div>
+        {far && <Latest icon={ArrowDown} name={t("chat.latest")} run={toEnd} />}
+      </div>
+      <form className="chat-box" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+        <textarea ref={field} id="chat-text" rows={1} value={text} maxLength={20_000} aria-label={t("chat.label")} placeholder={t("chat.placeholder")} title={t("chat.keys")}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            // Enter sends; Shift+Enter makes a new line. Not while an input method is composing a word.
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            void send();
+          }} />
+        <Switch label={t("chat.share")} {...(!share && { hint: t("chat.shareHint") })} on={share} onChange={setShare} />
+        <div className="ui-actions">
+          <Select bare name="cli" label={t("chat.source")} value={cli} disabled={sending} options={CLIS.map((item) => [item, providerName(item)] as const)} onPick={setChatCli} />
+          <Select bare name="model" label={t("chat.model")} value={model} disabled={sending} options={modelOptions(models, model)} onPick={(next) => { setPicked({ ...picked, [cli]: next }); localStorage.setItem(modelSetting, next); }} />
+          <span className="gap" />
+          {sending
+            ? <IconButton id="chat-stop" icon={Square} name={t("chat.stop")} onClick={() => void stopChat()} />
+            : <IconButton id="chat-send" type="submit" kind="primary" icon={ArrowUp} name={t("chat.send")} disabled={text.trim() === ""} />}
         </div>
       </form>
-      <Confirm open={askClear} title={t("chat.clearTitle")} confirmLabel={t("chat.clearConfirm")} danger onConfirm={() => { setAskClear(false); void clearChat(); }} onCancel={() => setAskClear(false)}>
-        <p>{t("chat.clearBody")}</p>
-      </Confirm>
     </div>
   );
 }

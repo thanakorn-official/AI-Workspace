@@ -219,10 +219,10 @@ get the `shell` tool, so "Let agents run commands" changes nothing for them; the
 
 ## Instant Chat
 
-A page, and a panel opened from the logo, that ask one CLI a question about a project. It uses the
+A page, and a panel beside the pages of a project ("Ask the AI"), that ask one CLI a question about it. It uses the
 read-only chat call kind, starts no task and changes no file. The project folder is shared with the
 CLI only when the user ticks the box; otherwise the CLI works in an empty folder. The answer streams
-in as it is written. It may include a suggested task, which the user can move into the command bar.
+in as it is written. It may include a suggested task, which the user can use as the next one.
 Messages are stored per project (the last 200), and the next CLI asked gets the last 6, failed
 answers left out.
 
@@ -292,15 +292,25 @@ Knowledge → Memory holds notes for the project (up to 20,000 characters), stor
 every call of an agent with "Use project memory" on gets them as `projectMemory` in its data,
 which the prompt labels untrusted like the rest of the project.
 
-## The window of a project
+## The window
 
-An open project has a menu of its own (`ProjectRail.tsx`) in place of the main one. `state/store.ts` holds which
-page is open (`view`), which side of a two-sided page (`sides`) and what is picked (`picked`, a node id of the tree);
-`Workspace.tsx` draws the page from them, with the details of what is picked beside it.
+The shell, the pages, the buttons, fields, dialogs and lists, their measures and their colours come from
+[`@noah/ui`](https://github.com/thanakorn-official/NOAH/tree/main/packages/ui), which every NOAH program shares.
+`src/styles` holds only what AI Workspace alone has: the tree, the run, the tasks, the charts and the drawing of a
+workflow. `App.tsx` puts the menu and the page together, `menu.ts` says what is in the menu, and `found.tsx` what
+Ctrl+K finds.
 
-- **What waits for the user** comes from `fix-model.ts`, from the stored tasks and events only. The run's header,
-  Overview, the bell and a task's details all show the same list. A task that failed only because another one did
-  is left out.
+One thing at most stands beside a page (`Side`): the details of what is picked, the settings of an agent or a team,
+or the conversation. It takes room from the page in a wide window, lies over it in a narrower one and covers it on a
+phone. Leaving something that is not saved asks first (`useUnsaved.tsx`).
+
+An open project has a menu of its own (`ProjectHead.tsx` and `menu.ts`) in place of the main one. `state/store.ts`
+holds which page is open (`view`), which side of a two-sided page (`sides`) and what is picked (`picked`, a node id
+of the tree); `Workspace.tsx` draws the page from them, with the details of what is picked beside it.
+
+- **What waits for the user** comes from `fix-model.ts`, from the stored tasks and events only. Overview, the count
+  beside it in the menu and a task's details all show the same list. A task that failed only because another one
+  did is left out.
 - **Points ticked by a reviewer:** a finished task keeps the reviewer's `criteria` beside its summary
   (`noah-engine/src/lib.rs`), and `task-model.ts` matches them to the task's own list. A point nobody checked is
   shown as open, never as met.

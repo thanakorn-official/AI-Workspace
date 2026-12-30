@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { built } from "./built.mjs";
-import { connect } from "./cdp.mjs";
+import { $, connect, openPage, READY } from "./cdp.mjs";
 
 if (process.platform !== "win32") {
   console.log("The installer check runs on Windows only.");
@@ -89,13 +89,13 @@ try {
   }
   check("installed NOAH opened its window", open);
   const page = await connect(PORT);
-  check("pages are drawn", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000));
+  check("pages are drawn", await page.waitFor(READY, 30_000));
   const overview = await page.invoke("app_overview");
   check("it is this version", overview.version === VERSION, overview.version);
   check("it uses the temporary data folder", overview.dataDir.toLowerCase().startsWith(temp.toLowerCase()), overview.dataDir);
   check("its database is set up", overview.schemaVersion > 0 && overview.agentCount > 0, `schema ${overview.schemaVersion}`);
-  await page.click(`document.querySelector(".rail [data-page=settings]")`);
-  check("settings open", await page.waitFor(`!!document.querySelector(".settings-page")`));
+  await openPage(page, "settings");
+  check("settings open, with this version", await page.waitFor(`${$(".ui-page-head h1")}?.textContent === ${$(".ui-nav [data-to=settings] span")}.textContent && ${$(".ui-main")}.textContent.includes(${JSON.stringify(VERSION)})`));
   writeFileSync(join(temp, "installed.png"), await page.screenshot());
   check("no errors in the window", page.errors.length === 0, page.errors.join(" | "));
   page.close();

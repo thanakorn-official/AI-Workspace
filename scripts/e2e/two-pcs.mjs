@@ -11,7 +11,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { built } from "./built.mjs";
-import { connect, openPage } from "./cdp.mjs";
+import { $, $$, connect, openPage, openPanel, READY, toasts } from "./cdp.mjs";
 
 const APP = process.env.NOAH_E2E_APP ?? built("release", "noah.exe");
 if (process.platform !== "win32") throw new Error("This test needs Windows.");
@@ -74,11 +74,10 @@ async function pc(name) {
   must(`${name}: window opened`, page !== null);
   self.page = page;
   await page.send("Emulation.setDeviceMetricsOverride", { width: 1500, height: 940, deviceScaleFactor: 1, mobile: false });
-  const ready = `document.querySelectorAll(".rail [data-page]").length > 0`;
-  await page.waitFor(ready, 30_000);
+  await page.waitFor(READY, 30_000);
   await page.ev(`localStorage.setItem("noah.language", "en"); localStorage.setItem("noah.theme", "light"); location.reload(); 1`);
   await page.sleep(500);
-  must(`${name}: window ready`, await page.waitFor(ready, 30_000));
+  must(`${name}: window ready`, await page.waitFor(READY, 30_000));
   return self;
 }
 const open = [];
@@ -86,26 +85,30 @@ const helpers = [];
 
 const shot = async (from, name) => writeFileSync(join(shots, `${name}.png`), await from.page.screenshot());
 const goTo = (from, name) => openPage(from.page, name);
+/** A button that shows only its icon, by its name. */
+const named = (name) => `${$$("button")}.find((button) => button.getAttribute("aria-label") === ${JSON.stringify(name)})`;
 const text = (path) => (existsSync(path) ? readFileSync(path, "utf8").replaceAll("\r\n", "\n") : null);
 const git = (cwd, ...args) => execFileSync("git", ["-c", "core.autocrlf=false", "-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
-const notice = (from) => from.page.ev(`document.querySelector(".notice")?.textContent ?? ""`);
-/** Opens the project named shop from Home, which also asks the other PC how it stands. */
+/** Opens the project named shop from Home, which also asks the other PC how it stands, and shows where that is said. */
 async function openShop(from) {
   await goTo(from, "workspace");
-  const card = `[...document.querySelectorAll(".project-card")].find((c) => c.textContent.includes("shop"))`;
-  must(`${from.name}: Home lists the project`, await from.page.waitFor(`!!${card}`));
-  await from.page.click(card);
-  must(`${from.name}: project opened`, await from.page.waitFor(`document.querySelector(".project-bar h1")?.textContent === "shop"`));
+  const row = $('.projects > li[data-id$="shop"] .project-open');
+  must(`${from.name}: Home lists the project`, await from.page.waitFor(`!!${row}`));
+  await from.page.click(row);
+  must(`${from.name}: project opened`, await from.page.waitFor(`${$("#project-switch span")}?.textContent === "shop"`));
+  await openPanel(from.page, "overview");
 }
-const stands = (from, state) => from.page.waitFor(`document.querySelector(".sync-bar")?.dataset.state === "${state}" && !document.querySelector(".sync-bar").dataset.busy`, 60_000);
-/** Presses the one button. */
+const PULL = $("#sync-pull");
+const stateOf = (from) => from.page.ev(`${$(".sync")}?.textContent ?? "nothing is said"`);
+const stands = (from, state) => from.page.waitFor(`${$(".sync")}?.dataset.state === "${state}" && ${PULL}?.textContent !== "Pulling…"`, 60_000);
+const same = (from) => stands(from, "same");
+/** Presses the one button, which is over every page of the project. */
 async function pull(from, there) {
   await openShop(from);
-  must(`${from.name}: ${there} has something new`, await stands(from, "news"), await from.page.ev(`document.querySelector(".sync-bar")?.textContent ?? ""`));
-  await from.page.button(`Pull from ${there}`, `document.querySelector(".sync-bar")`);
+  must(`${from.name}: ${there} has something new`, await stands(from, "news"), await stateOf(from));
+  must(`${from.name}: the button names where it comes from`, await from.page.waitFor(`${PULL}?.textContent === "Pull from ${there}" && !${PULL}.disabled && !!${PULL}.closest(".ui-page-head")`));
+  await from.page.click(PULL);
 }
-const stateOf = (from) => from.page.ev(`document.querySelector(".sync-bar")?.textContent ?? "no bar"`);
-const same = (from) => stands(from, "same");
 
 try {
   const [desk, laptop] = await Promise.all([pc("DESK"), pc("LAPTOP")]);
@@ -129,10 +132,10 @@ try {
   // 1. Cast connects them.
   await desk.page.ev(`location.reload(); 1`);
   await desk.page.sleep(500);
-  await desk.page.waitFor(`!!document.querySelector(".rail [data-page=pcs]")`);
+  await desk.page.waitFor(READY);
   for (const one of [desk, laptop]) {
     await goTo(one, "pcs");
-    must(`${one.name}: says that Cast is needed`, await one.page.waitFor(`!!document.querySelector("[data-cast=missing]") && !document.querySelector("#pcs-mine")`));
+    must(`${one.name}: says that Cast is needed, and only that`, await one.page.waitFor(`!!${$("#pcs[data-cast=missing] .ui-empty button")} && !${$("#pcs-mine")}`));
   }
   const casts = spawn(CASTS, [join(temp, "desk", "data", "CastNoah"), "DESK", join(temp, "laptop", "data", "CastNoah"), "LAPTOP"], { stdio: ["pipe", "pipe", "inherit"] });
   helpers.push(casts);
@@ -147,26 +150,28 @@ try {
     const far = await laptop.page.invoke("far_projects");
     return far.projects.length === 0 && far.problems.length === 0;
   };
-  const mine = `[...document.querySelectorAll("#pcs-mine")][0].closest("section")`;
-  must("the window notices that Cast was opened", await desk.page.waitFor(`!!document.querySelector("[data-cast=on]")`, 15_000));
-  check("nothing is shared at first", await desk.page.waitFor(`${mine}.querySelector("input:not(:disabled)")?.checked === false`));
+  const mine = $("#pcs-mine .ui-switch input:not(:disabled)");
+  must("the window notices that Cast was opened", await desk.page.waitFor(`!!${$("#pcs[data-cast=on]")}`, 15_000));
+  check("nothing is shared at first", await desk.page.waitFor(`${mine}?.checked === false`));
 
-  const lists = (from, name) => from.page.waitFor(`[...document.querySelectorAll(".pcs-list strong")].some((s) => s.textContent === "${name}")`, 60_000);
+  const listed = (name) => `${$$("#pcs .ui-item-text > div")}.some((line) => line.textContent === "${name}")`;
+  const lists = (from, name) => from.page.waitFor(listed(name), 60_000);
   must("both PCs see each other", (await lists(laptop, "DESK")) && (await lists(desk, "LAPTOP")));
   check("an unshared project stays unseen", (await nothingFar()));
 
-  // 2. The project is ticked on one PC and copied to the other.
-  await desk.page.click(`${mine}.querySelector("input")`);
+  // 2. The project is switched on at one PC and copied to the other.
+  await desk.page.click(mine);
   for (let i = 0; i < 100 && (await desk.page.invoke("shared_projects")).length === 0; i++) await desk.page.sleep(100);
-  await laptop.page.button("Look again");
-  must("a ticked project shows up on the other PC", await laptop.page.waitFor(`!!document.querySelector("[data-far-project=shop]")`));
+  await laptop.page.click(named("Look again"));
+  const far = $("[data-far-project=shop]");
+  must("a shared project shows up on the other PC", await laptop.page.waitFor(`!!${far}`));
   await shot(laptop, "1-far-project");
   const filler = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "file-dialog.ps1"), "-ProcessId", String(laptop.app.pid), "-Path", laptop.projects], { stdio: ["ignore", "pipe", "ignore"] });
   const filled = new Promise((resolve) => filler.on("exit", (code) => resolve(code === 0)));
   await laptop.page.button("Copy to this PC…");
   must("the folder dialog was filled", await filled);
   const copy = join(laptop.projects, "shop");
-  must("the project arrives", await laptop.page.waitFor(`!!document.querySelector("[data-far-project=shop] button.link")`, 30_000), await notice(laptop));
+  must("the project arrives", await laptop.page.waitFor(`!!${far}?.closest(".ui-item").querySelector("button.link")`, 30_000), await toasts(laptop.page));
   check("both repositories came, with their history", ["web", "api"].every((part) => git(join(copy, part), "log", "--format=%s") === part));
   check("a change that is not committed came too", text(join(copy, "web", "draft.txt")) === "not committed\n");
   check("ignored files stayed behind", !existsSync(join(copy, "web", ".env")) && !existsSync(join(copy, "api", ".env")));
@@ -181,19 +186,19 @@ try {
   git(join(shop, "web"), "commit", "-q", "-am", "desk works");
   change(page(shop, "api"), "one", "API desk");
   await pull(laptop, "DESK");
-  check("one press brings everything over", (await same(laptop)) && text(page(copy)).startsWith("ONE desk\n") && text(page(copy, "api")).startsWith("API desk\n"), await notice(laptop));
+  check("one press brings everything over", (await same(laptop)) && text(page(copy)).startsWith("ONE desk\n") && text(page(copy, "api")).startsWith("API desk\n"), await toasts(laptop.page));
   check("the commit came with it", git(join(copy, "web"), "log", "-1", "--format=%s") === "desk works");
   await shot(laptop, "2-pulled");
-  await laptop.page.click(`document.querySelector(".sync-bar .icon-button")`);
+  await laptop.page.click(named("Undo the last pull from DESK"));
   check("undo brings the files and the branch back", (await stands(laptop, "news")) && text(page(copy)).startsWith("one\n") && git(join(copy, "web"), "log", "-1", "--format=%s") === "web");
   await pull(laptop, "DESK");
-  check("it can be pulled again", (await same(laptop)) && text(page(copy)).startsWith("ONE desk\n"), `${await stateOf(laptop)}; ${text(page(copy)).split("\n")[0]}; ${await notice(laptop)}`);
+  check("it can be pulled again", (await same(laptop)) && text(page(copy)).startsWith("ONE desk\n"), `${await stateOf(laptop)}; ${text(page(copy)).split("\n")[0]}; ${await toasts(laptop.page)}`);
 
   // 4. Both PCs go on at once, in different lines: both changes stay, whichever way it goes.
   change(page(shop), "seven", "SEVEN desk");
   change(page(copy), "three", "THREE laptop");
   await pull(laptop, "DESK");
-  must("the pull ends", await laptop.page.waitFor(`document.querySelector(".sync-bar")?.dataset.state === "ours"`, 60_000), await stateOf(laptop));
+  must("the pull ends", await stands(laptop, "ours"), await stateOf(laptop));
   check("changes of both PCs are put together", text(page(copy)) === "ONE desk\ntwo\nTHREE laptop\nfour\nfive\nsix\nSEVEN desk\n", JSON.stringify(text(page(copy))));
   check("a pull changes nothing on the other PC", text(page(shop)) === "ONE desk\ntwo\nthree\nfour\nfive\nsix\nSEVEN desk\n");
   await pull(desk, "LAPTOP");
@@ -203,24 +208,25 @@ try {
   change(page(shop), "five", "FIVE desk");
   change(page(copy), "five", "FIVE laptop");
   await pull(laptop, "DESK");
-  must("the same line asks first", await laptop.page.waitFor(`document.querySelector("dialog[open] .clash-files")?.textContent.includes("web/page.txt")`, 60_000));
+  must("the same line asks first", await laptop.page.waitFor(`${$("dialog[open] .files")}?.textContent.includes("web/page.txt")`, 60_000));
   check("nothing changed while it asks", text(page(copy)).includes("FIVE laptop"));
   await shot(laptop, "3-clash");
-  await laptop.page.button("Take DESK's version");
-  await laptop.page.waitFor(`!document.querySelector("dialog[open]")`, 60_000);
+  must("the button names whose version is taken", (await laptop.page.ev(`${$("#clash-theirs")}.textContent`)) === "Take DESK's version");
+  await laptop.page.click($("#clash-theirs"));
+  await laptop.page.waitFor(`!${$("dialog[open]")}`, 60_000);
   check("the chosen version is there", text(page(copy)).includes("FIVE desk") && (await same(laptop)));
 
-  // 6. A project that is not ticked any more is out of reach at once.
+  // 6. A project that is switched off again is out of reach at once.
   await goTo(desk, "pcs");
-  await desk.page.waitFor(`${mine}?.querySelector("input:not(:disabled)")?.checked === true`);
-  await desk.page.click(`${mine}.querySelector("input")`);
+  await desk.page.waitFor(`${mine}?.checked === true`);
+  await desk.page.click(mine);
   for (let i = 0; i < 100 && (await desk.page.invoke("shared_projects")).length > 0; i++) await desk.page.sleep(100);
   await goTo(laptop, "pcs");
-  check("an unticked project is gone from the other PC", (await nothingFar()));
+  check("a project that is not shared is gone from the other PC", (await nothingFar()));
   check("the copy stays", text(page(copy)).includes("FIVE desk"));
 
   // 7. In Cast, its user stops this PC from using the projects, and allows it again.
-  const linked = `[...document.querySelectorAll("#pcs-linked")][0].closest("section").textContent`;
+  const linked = `${$("#pcs")}.textContent`;
   await cast("refuse 1");
   check("the page says whose right is missing", await laptop.page.waitFor(`${linked}.includes("DESK does not let this PC use its projects")`, 15_000));
   check("the other side says it too", await desk.page.waitFor(`${linked}.includes("This PC does not let LAPTOP use its projects")`, 15_000));
@@ -232,10 +238,10 @@ try {
   desk.page.close();
   execFileSync("taskkill", ["/PID", String(desk.app.pid), "/T", "/F"], { stdio: "ignore" });
   await laptop.page.sleep(1_500);
-  await laptop.page.button("Look again");
-  check("the page says that nobody answers there", await laptop.page.waitFor(`document.querySelector("[data-far-problem=DESK]")?.textContent.includes("AI Workspace is not open on that PC")`, 20_000));
+  await laptop.page.click(named("Look again"));
+  check("the page says that nobody answers there", await laptop.page.waitFor(`${$("[data-far-problem=DESK]")}?.textContent.includes("AI Workspace is not open on that PC")`, 20_000));
   await cast("close 1");
-  check("a PC whose Cast is closed is gone", await laptop.page.waitFor(`![...document.querySelectorAll(".pcs-list strong")].some((s) => s.textContent === "DESK")`, 40_000));
+  check("a PC whose Cast is closed is gone", await laptop.page.waitFor(`!${listed("DESK")}`, 40_000));
 
   for (const one of open) check(`${one.name}: no errors in the window`, one.page.errors.length === 0, one.page.errors.join(" | "));
 } catch (error) {

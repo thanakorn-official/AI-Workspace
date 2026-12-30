@@ -734,6 +734,22 @@ impl Store {
         Ok(())
     }
 
+    /// Puts a project back on Home just as it was before it was taken off: its name, its place in
+    /// the list. One that is there again already stays as it is.
+    pub fn put_back_project(&self, project: &ProjectRow) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO projects(project_key, path, added_at, last_opened_at, display_name) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(project_key) DO NOTHING",
+            params![
+                project_key(&project.path),
+                project.path,
+                project.added_at,
+                project.last_opened_at,
+                project.name
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Names a project for Home; an empty name goes back to the folder's name. The folder is not
     /// renamed.
     pub fn rename_project(&self, path: &str, name: &str) -> Result<()> {
@@ -1045,6 +1061,25 @@ mod tests {
         );
         store.add_project("C:\\work\\a").unwrap();
         assert_eq!(store.projects().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_project_put_back_has_its_name_and_place_again() {
+        let store = Store::open_in_memory().unwrap();
+        store.add_project("C:\\work\\a").unwrap();
+        store.add_project("C:\\work\\b").unwrap();
+        store.mark_project_opened("C:\\work\\a").unwrap();
+        store.rename_project("C:\\work\\a", "The shop").unwrap();
+        let before = store.projects().unwrap();
+        store.remove_project("C:\\work\\a").unwrap();
+        store.put_back_project(&before[0]).unwrap();
+        // A second time changes nothing.
+        store.put_back_project(&before[0]).unwrap();
+        let after = store.projects().unwrap();
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[0].name.as_deref(), Some("The shop"));
+        assert_eq!(after[0].last_opened_at, before[0].last_opened_at);
+        assert_eq!(after[0].added_at, before[0].added_at);
     }
 
     #[test]

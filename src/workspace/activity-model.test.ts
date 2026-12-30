@@ -11,11 +11,18 @@ describe("activity lines", () => {
     expect(task.tone).toBe("danger");
     expect(task.detail).toBe("Check failed");
     const switched = line(event("agent.switched", { type: "switched", session_id: "s", task_id: "t1", from: "claude_code", to: "codex_cli", reason: "x" }));
-    expect(switched.tone).toBe("warning");
+    expect(switched.tone).toBe("warn");
     expect(switched.taskId).toBe("t1");
     expect(switched.title).toBe("Claude Code could not be used; moved to Codex");
     const restored = line(event("files.restored", { type: "files_restored", session_id: "s", task_id: null, paths: ["a", "b"], reason: "Undo" }));
     expect(restored.title).toContain("2");
+  });
+
+  it("leave out a detail that only repeats the state", () => {
+    const run = (status: string, detail: string) => line(event("session.status", { type: "run_status", session_id: "s", status, detail }));
+    expect(run("planning", "Planning")).toMatchObject({ title: "Run: Planning", detail: "" });
+    expect(run("paused", "Paused").detail).toBe("");
+    expect(run("paused", "Codex is not signed in.").detail).toBe("Codex is not signed in.");
   });
 
   it("put NOAH 1 events in words and never show raw ids for known types", () => {
@@ -24,6 +31,12 @@ describe("activity lines", () => {
     expect(line(event("review.completed", { taskId: "x", verdict: "FAIL", summary: "No label" })).tone).toBe("danger");
     expect(line(event("session.failed", { error: "boom" })).detail).toBe("boom");
     expect(line(event("something.new", {})).title).toBe("something.new");
+  });
+
+  it("tell a command that failed from one that worked", () => {
+    const ran = (failed: boolean) => line(event("agent", { type: "agent", session_id: "s", task_id: "t1", agent_id: "dev", event: { type: "command", record: { command: "pnpm test", failed, exitCode: failed ? 1 : 0, output: "" } } }));
+    expect(ran(false)).toMatchObject({ title: "dev ran a command", tone: "plain" });
+    expect(ran(true)).toMatchObject({ title: "dev ran a command that failed", tone: "danger" });
   });
 
   it("name tasks and agents by title when the run's lists are known", () => {

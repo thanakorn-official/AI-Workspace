@@ -1,15 +1,16 @@
 /** The Usage page: what is left of each account, and what every AI CLI on this computer used, by day, model, folder and work. */
-import { Logo } from "@noah/ui";
+import { Bones, Empty, Hint, Logo, Page, Problem, Section, Stats } from "@noah/ui";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import type { Source } from "../bindings/Source";
 import type { TokenReport } from "../bindings/TokenReport";
 import { api, errorText } from "../api";
 import { language, t } from "../i18n";
 import { PeriodSwitch, usePeriod } from "./PeriodSwitch";
+import { Bars } from "./Bars";
 import { QuotaLeft } from "./QuotaLeft";
 import { short } from "./TokenNote";
-import { useWork, WorkUsage } from "./WorkUsage";
 import { CLIS, PERIODS, columnDate, columns, isMonth, ticks, total, used, type Column, type Period } from "./tokens-model";
+import { useWork, WorkUsage } from "./WorkUsage";
 
 const NAMES: Record<Source, string> = { codex: "Codex", claude: "Claude Code", antigravity: "Antigravity", gemini: "Gemini CLI", copilot: "Copilot CLI" };
 /** Logs are looked at again this often while the page is in view. */
@@ -68,24 +69,24 @@ function Chart({ data }: { data: readonly Column[] }) {
   };
   const shown = chosen === null ? undefined : data[chosen];
   return (
-    <div className="token-chart">
-      <div className="token-axis" aria-hidden="true">{steps.map((step) => <span key={step} style={{ bottom: `${(step / top) * 100}%` }}>{short(step)}</span>)}</div>
-      <div className="token-plot" role="group" tabIndex={0} aria-label={t(isMonth(data[0]!.key) ? "tokens.byMonth" : "tokens.byDay")} onKeyDown={move} onBlur={() => setChosen(null)} onPointerLeave={() => setChosen(null)}>
+    <div className="chart">
+      <div className="chart-axis" aria-hidden="true">{steps.map((step) => <span key={step} style={{ bottom: `${(step / top) * 100}%` }}>{short(step)}</span>)}</div>
+      <div className="chart-plot" role="group" tabIndex={0} aria-label={t(isMonth(data[0]!.key) ? "tokens.byMonth" : "tokens.byDay")} onKeyDown={move} onBlur={() => setChosen(null)} onPointerLeave={() => setChosen(null)}>
         {steps.map((step) => <i key={step} style={{ bottom: `${(step / top) * 100}%` }} />)}
         {data.map((column, index) => (
-          <div key={column.key} className="token-day" data-chosen={index === chosen || undefined} onPointerEnter={() => setChosen(index)}>
+          <div key={column.key} className="chart-day" data-chosen={index === chosen ? "" : undefined} onPointerEnter={() => setChosen(index)}>
             {column.parts.toReversed().map((part) => <b key={part.cli} data-cli={part.cli} style={{ height: `${(part.used / top) * 100}%` }} />)}
           </div>
         ))}
         {shown && chosen !== null && (
-          <div className="token-tip" role="status" style={middle(chosen) < 50 ? { left: `${middle(chosen)}%` } : { right: `${100 - middle(chosen)}%` }}>
+          <div className="chart-tip" role="status" style={middle(chosen) < 50 ? { left: `${middle(chosen)}%` } : { right: `${100 - middle(chosen)}%` }}>
             <strong>{dateLabel(shown.key, "long")}</strong>
             {shown.parts.map((part) => <span key={part.cli} data-cli={part.cli}>{NAMES[part.cli]}<em>{short(part.used)}</em></span>)}
             {shown.parts.length !== 1 && <span>{t("tokens.used")}<em>{short(shown.used)}</em></span>}
           </div>
         )}
       </div>
-      <div className="token-under" aria-hidden="true">
+      <div className="chart-under" aria-hidden="true">
         {data.map((column, index) => (data.length - 1 - index) % every === 0 && <span key={column.key} style={{ left: `${middle(index)}%` }}>{dateLabel(column.key, "short")}</span>)}
       </div>
     </div>
@@ -100,69 +101,56 @@ function Numbers({ report, period }: { report: TokenReport; period: Period }) {
   const months = isMonth(data[0]!.key);
   return (
     <>
-      <dl className="token-sums">
-        <div><dt>{t("tokens.used")}</dt><dd>{short(used(all))}</dd></div>
-        <div><dt>{t("tokens.output")}</dt><dd>{short(all.output)}</dd></div>
-        {all.thinking > 0 && <div><dt>{t("tokens.thinking")}</dt><dd>{short(all.thinking)}</dd></div>}
-        <div><dt>{t("tokens.cached")}</dt><dd>{short(all.cacheRead)}</dd></div>
-        <div><dt>{t("tokens.answers")}</dt><dd>{short(all.answers)}</dd></div>
-      </dl>
+      <Stats items={[
+        { name: t("tokens.used"), value: short(used(all)) },
+        { name: t("tokens.output"), value: short(all.output), note: all.thinking > 0 ? t("tokens.thinking", { count: short(all.thinking) }) : undefined },
+        { name: t("tokens.cached"), value: short(all.cacheRead) },
+        { name: t("tokens.answers"), value: short(all.answers) },
+      ]} />
       {data.length > 1 && (
-        <section>
-          <h2>{t(months ? "tokens.byMonth" : "tokens.byDay")}</h2>
-          <div className="token-legend">{clis.map((cli) => <span key={cli} data-cli={cli}>{NAMES[cli]}</span>)}</div>
+        <Section title={t(months ? "tokens.byMonth" : "tokens.byDay")} actions={<div className="chart-legend">{clis.map((cli) => <span key={cli} data-cli={cli}>{NAMES[cli]}</span>)}</div>}>
           <Chart data={data} />
           <details>
             <summary>{t("tokens.asTable")}</summary>
-            <div className="token-table" tabIndex={0}>
-              <table>
-                <thead><tr><th>{t(months ? "tokens.monthColumn" : "tokens.day")}</th>{clis.map((cli) => <th key={cli}>{NAMES[cli]}</th>)}<th>{t("tokens.used")}</th></tr></thead>
+            <div className="wide" tabIndex={0}>
+              <table className="ui-table">
+                <thead><tr><th>{t(months ? "tokens.monthColumn" : "tokens.day")}</th>{clis.map((cli) => <th key={cli} data-number="">{NAMES[cli]}</th>)}<th data-number="">{t("tokens.used")}</th></tr></thead>
                 <tbody>
                   {data.filter((column) => column.used > 0).reverse().map((column) => (
                     <tr key={column.key}>
                       <th scope="row">{dateLabel(column.key, "long")}</th>
-                      {clis.map((cli) => <td key={cli}>{short(column.parts.find((part) => part.cli === cli)?.used ?? 0)}</td>)}
-                      <td>{short(column.used)}</td>
+                      {clis.map((cli) => <td key={cli} data-number="">{short(column.parts.find((part) => part.cli === cli)?.used ?? 0)}</td>)}
+                      <td data-number="">{short(column.used)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           </details>
-        </section>
+        </Section>
       )}
-      <section>
-        <h2>{t("tokens.byModel")}</h2>
-        <div className="token-table">
-          <table>
-            <thead><tr><th>{t("tokens.model")}</th><th>{t("tokens.answers")}</th><th>{t("tokens.sent")}</th><th>{t("tokens.written")}</th><th>{t("tokens.cache")}</th><th>{t("tokens.used")}</th></tr></thead>
+      <Section title={t("tokens.byModel")}>
+        <div className="wide" tabIndex={0}>
+          <table className="ui-table">
+            <thead><tr><th>{t("tokens.model")}</th><th data-number="">{t("tokens.used")}</th><th data-number="">{t("tokens.sent")}</th><th data-number="">{t("tokens.written")}</th><th data-number="">{t("tokens.cache")}</th><th data-number="">{t("tokens.answers")}</th></tr></thead>
             <tbody>
               {report.models.map(({ source, model, sum }) => (
                 <tr key={`${source} ${model}`}>
-                  <th scope="row"><span className="inline-icon" title={NAMES[source]}><Logo of={source} size={16} />{model || t("tokens.unknown")}</span></th>
-                  <td>{short(sum.answers)}</td>
-                  <td>{short(sum.input + sum.cacheWrite)}</td>
-                  <td>{short(sum.output)}</td>
-                  <td>{short(sum.cacheRead)}</td>
-                  <td><strong>{short(used(sum))}</strong></td>
+                  <th scope="row"><span className="with-logo" title={NAMES[source]}><Logo of={source} size={17} />{model || t("tokens.unknown")}</span></th>
+                  <td data-number=""><strong>{short(used(sum))}</strong></td>
+                  <td data-number="">{short(sum.input + sum.cacheWrite)}</td>
+                  <td data-number="">{short(sum.output)}</td>
+                  <td data-number="">{short(sum.cacheRead)}</td>
+                  <td data-number="">{short(sum.answers)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-      </section>
-      <section>
-        <h2>{t("tokens.byFolder")}</h2>
-        <ul className="token-folders">
-          {report.folders.map(({ folder, sum }) => (
-            <li key={folder}>
-              <span title={folder}>{folder.split(/[\\/]/).filter(Boolean).pop() ?? t("tokens.unknown")}</span>
-              <b style={{ width: `${(used(sum) / most) * 100}%` }} />
-              <strong>{short(used(sum))}</strong>
-            </li>
-          ))}
-        </ul>
-      </section>
+      </Section>
+      <Section title={t("tokens.byFolder")}>
+        <Bars name={t("tokens.folder")} most={most} rows={report.folders.map(({ folder, sum }) => ({ key: folder, name: folder.split(/[\\/]/).filter(Boolean).pop() ?? t("tokens.unknown"), under: folder, used: used(sum) }))} />
+      </Section>
     </>
   );
 }
@@ -170,30 +158,22 @@ function Numbers({ report, period }: { report: TokenReport; period: Period }) {
 /** The work done in this program, apart from what the CLIs did elsewhere. */
 function OwnWork({ period }: { period: Period }) {
   const { rows, error } = useWork(period);
-  if (error !== "") return <p className="inline-alert" role="alert">{t("work.failed", { reason: error })}</p>;
+  if (error !== "") return <Problem>{t("work.failed", { reason: error })}</Problem>;
   if (!rows || rows.length === 0) return null;
-  return <section><h2>{t("work.titleAll")}</h2><p className="hint">{t("work.aboutAll")}</p><WorkUsage rows={rows} /></section>;
+  return <Section title={t("work.titleAll")} hint={t("work.aboutAll")}><WorkUsage rows={rows} /></Section>;
 }
 
 export function TokensPage() {
   const [period, setPeriod] = usePeriod();
   const { report, read, error } = useReport(period);
-  const empty = !report || report.models.length === 0;
+  const some = report !== null && report.models.length > 0;
   return (
-    <div className="page tokens-page">
-      <div>
-        <header className="page-head">
-          <div><h1>{t("tokens.title")}</h1><p className="hint">{t("tokens.about")}</p></div>
-          <PeriodSwitch period={period} onPeriod={setPeriod} />
-        </header>
-        <QuotaLeft />
-        {error && <p className="inline-alert" data-tone="danger" role="alert">{t("tokens.failed", { reason: error })}</p>}
-        {!empty ? <Numbers report={report} period={period} /> : !error && (read
-          ? <div role="status"><h2>{t("tokens.none")}</h2><p className="hint">{t("tokens.noneHint")}</p></div>
-          : <p className="hint" role="status">{t("tokens.reading")}</p>)}
-        <OwnWork period={period} />
-        <footer className="token-about hint"><p>{t("tokens.how")}</p><p>{t("tokens.where")}</p>{report?.models.some((model) => model.source === "antigravity") && <p>{t("tokens.dates")}</p>}</footer>
-      </div>
-    </div>
+    <Page title={t("tokens.title")} lead={t("tokens.about")} actions={<PeriodSwitch period={period} onPeriod={setPeriod} />}>
+      <QuotaLeft />
+      {error !== "" && <Problem>{t("tokens.failed", { reason: error })}</Problem>}
+      {some ? <Numbers report={report} period={period} /> : error === "" && (read ? <Empty title={t("tokens.none")} text={t("tokens.noneHint")} /> : <Bones label={t("tokens.reading")} />)}
+      <OwnWork period={period} />
+      <footer className="fine"><Hint>{t("tokens.how")}</Hint><Hint>{t("tokens.where")}</Hint>{report?.models.some((model) => model.source === "antigravity") && <Hint>{t("tokens.dates")}</Hint>}</footer>
+    </Page>
   );
 }

@@ -57,7 +57,7 @@ These run each CLI's own commands, which make no model call and use no quota:
 
 During runs, Claude Code's `rate_limit_event` lines update the usage shown.
 
-What each CLI reports about an agent's steps, for the Progress tab:
+What each CLI reports about an agent's steps, for the Tasks page:
 
 | | Claude Code | Codex | Antigravity |
 |---|---|---|---|

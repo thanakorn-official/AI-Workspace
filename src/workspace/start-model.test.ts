@@ -13,6 +13,10 @@ describe("the first steps", () => {
     expect(startSteps(0, 1, 0)).toEqual(["now", "done", "later"]);
   });
 
+  it("ask for a folder again when the last one was taken off the list", () => {
+    expect(startSteps(1, 0, 6)).toEqual(["done", "now", "later"]);
+  });
+
   it("do not point at the account before it is known", () => {
     expect(startSteps(null, 0, 0)).toEqual(["later", "now", "later"]);
   });

@@ -39,6 +39,50 @@ describe("messages from Rust", () => {
     }
   });
 
+  it("say in Thai what Git, the accounts, the teams and the backups could not do", () => {
+    vi.stubGlobal("localStorage", { setItem: () => undefined });
+    vi.stubGlobal("document", { documentElement: {} });
+    setLanguage("th");
+    try {
+      for (const message of [
+        "Runs need Git, and AI Workspace could not use it: Git was not found. Install Git for Windows, then try again.. Install Git for Windows and restart AI Workspace.",
+        "The local store is unavailable. Restart AI Workspace.",
+        "Try again.",
+        "The project could not be read.",
+        "This link does not lead to a web page.",
+        "The link could not be opened: access denied",
+        "The folder could not be moved to the Recycle Bin: access denied",
+        "The file manager could not be opened: access denied",
+        "Choose at least one team for this run.",
+        "The team 'web' is not available.",
+        "A project name is at most 80 characters.",
+        "The backup path is not valid text.",
+        "A backup cannot replace AI Workspace's own database.",
+        "This file is not an AI Workspace backup.",
+        "The backup is damaged: row 3 missing from index",
+        "This backup was made by a newer AI Workspace. Update AI Workspace first.",
+        "The token history could not be read: access denied",
+        "No NOAH 1.x database was found.",
+        "No NOAH 1.x settings file was found.",
+        "The NOAH 1.x settings file could not be read and was skipped.",
+        "Chats saved in NOAH 1.x are not imported yet.",
+        "Planning",
+      ]) expect(rustText(message)).toMatch(/^[\u0E00-\u0E7F]/);
+      for (const message of [
+        "Claude Code is signed in with something other than a Claude subscription.",
+        "Codex is signed in with an API key, not a ChatGPT account.",
+        "Codex is not signed in.",
+        "Codex did not answer account/read.",
+        "Claude Code could not read plan usage.",
+        "Antigravity could not read its quota.",
+        "Antigravity could not list its models.",
+      ]) expect(rustText(message)).toMatch(/[\u0E00-\u0E7F]/);
+    } finally {
+      setLanguage("en");
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("leave a message they do not know as it is", () => {
     expect(rustText("database error: disk I/O error")).toBe("database error: disk I/O error");
     expect(rustText("")).toBe("");

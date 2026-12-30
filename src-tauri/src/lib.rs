@@ -22,12 +22,12 @@ use noah_core::agents::{
 use noah_engine::{AccountHomes, CliCaller, Engine, EngineEvent};
 use noah_gitops::Git;
 use noah_kit::selfupdate::{self, SelfUpdate};
+use noah_kit::window;
 use noah_store::{ImportReport, LegacySources, ProjectRow, Store, import_legacy};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
 use ts_rs::TS;
 
 /// The event the window listens to for live engine updates.
@@ -36,6 +36,7 @@ pub const ENGINE_EVENT: &str = "noah://engine";
 const DATA_DIR_VAR: &str = "NOAH_DATA_DIR";
 /// Gives the CLIs another home folder (used by the end-to-end test).
 const CLI_HOME_VAR: &str = "NOAH_CLI_HOME";
+const LOOK_KEY: &str = "look";
 /// Sent when a run stops with an error before it could record one itself.
 pub const RUN_ERROR_EVENT: &str = "noah://run-error";
 
@@ -216,20 +217,53 @@ fn test_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Opens the window. AI Workspace that starts right after it was stopped can find the old window's
-/// WebView2 still closing, which refuses a new one ("The requested resource is in use"), so a
-/// refusal is tried again for a while before it counts.
-fn open_window(app: &tauri::App) -> tauri::Result<()> {
-    let until = Instant::now() + Duration::from_secs(15);
-    for config in &app.config().app.windows {
-        while let Err(error) = WebviewWindowBuilder::from_config(app.handle(), config)?.build() {
-            if Instant::now() > until {
-                return Err(error);
-            }
-            std::thread::sleep(Duration::from_millis(200));
+/// How the window looks. The page keeps it and tells of it, so that the frame around it is the same.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Look {
+    /// As Windows shows programs.
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+impl Look {
+    fn of_window(self) -> Option<tauri::Theme> {
+        match self {
+            Self::Auto => None,
+            Self::Light => Some(tauri::Theme::Light),
+            Self::Dark => Some(tauri::Theme::Dark),
         }
     }
+}
+
+fn look(store: &Store) -> Look {
+    store.setting(LOOK_KEY).ok().flatten().unwrap_or_default()
+}
+
+#[tauri::command(async)]
+fn set_look(
+    window: WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    look: Look,
+) -> CommandResult<()> {
+    let store = lock(&state)?;
+    if self::look(&store) != look {
+        store.set_setting(LOOK_KEY, &look)?;
+    }
+    drop(store);
+    window::dress(&window, look.of_window());
     Ok(())
+}
+
+fn show_window(app: &AppHandle, look: Look) {
+    window::show(app, look.of_window(), |window| {
+        (window.title("AI Workspace"))
+            .inner_size(1280.0, 820.0)
+            .min_inner_size(400.0, 480.0)
+    });
 }
 
 pub fn run() {
@@ -248,7 +282,6 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(SelfUpdate::default())
         .setup(|app| {
-            open_window(app)?;
             // NOAH_DATA_DIR keeps everything in one folder instead, NOAH 1.x data included; the
             // end-to-end test uses it so it never reads or changes the user's real data.
             let (data_dir, legacy_dir) = match test_dir() {
@@ -277,6 +310,7 @@ pub fn run() {
                     std::time::Duration::from_secs(24 * 60 * 60),
                 );
             });
+            let look = look(&store);
             let accounts = AccountHomes::default();
             accounts::apply_all(&store, &accounts, &data_dir);
             let store = Arc::new(Mutex::new(store));
@@ -325,6 +359,7 @@ pub fn run() {
                 reading_tokens: Mutex::default(),
                 source_env,
             });
+            show_window(app.handle(), look);
             // On a thread of its own: the window does not wait for Cast.
             let handle = app.handle().clone();
             std::thread::spawn(move || pcs::connect(&handle));
@@ -334,6 +369,11 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            window::on_window_event(window, event, || {
+                let state = window.try_state::<AppState>()?;
+                let store = state.store.lock().ok()?;
+                look(&store).of_window()
+            });
             if matches!(event, WindowEvent::Destroyed) {
                 updates::window_closed(window.app_handle());
             }
@@ -350,6 +390,7 @@ pub fn run() {
             runs::pick_project_folder,
             runs::add_project,
             runs::remove_projects,
+            runs::put_back_projects,
             runs::rename_project,
             runs::trash_project,
             runs::reveal_project,
@@ -386,6 +427,8 @@ pub fn run() {
             chat::chat_cancel,
             chat::chat_clear,
             programs::open_noah_program,
+            programs::open_link,
+            set_look,
             tokens::token_report,
             tokens::work_usage,
             updates::auto_update,

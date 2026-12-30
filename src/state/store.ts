@@ -2,6 +2,7 @@
  * The one app store. Pages read it with useStore(selector) and change it only through the actions
  * below, which call Rust and then put the answer here. Live engine events update the open run.
  */
+import type { Toast } from "@noah/ui";
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { api, CHAT_EVENT, ENGINE_EVENT, errorText, PCS_EVENT, RUN_ERROR_EVENT, SELF_UPDATE_EVENT, type ChatStreamEvent, type RunErrorEvent, type SelfUpdate } from "../api";
@@ -14,6 +15,7 @@ import type { NoahProgram } from "../bindings/NoahProgram";
 import type { Overview } from "../bindings/Overview";
 import type { Pcs } from "../bindings/Pcs";
 import type { Prefer } from "../bindings/Prefer";
+import type { ProjectRow } from "../bindings/ProjectRow";
 import type { ProjectSharing } from "../bindings/ProjectSharing";
 import type { RunDetail } from "../bindings/RunDetail";
 import type { ProviderId } from "../bindings/ProviderId";
@@ -29,22 +31,20 @@ export const CLIS: readonly ProviderId[] = ["claude_code", "codex_cli", "antigra
 export const isCli = (id: string): id is ProviderId => (CLIS as readonly string[]).includes(id);
 export type Page = "workspace" | "pcs" | "chat" | "agents" | "accounts" | "tokens" | "settings";
 export type Theme = "auto" | "light" | "dark";
-export type SettingsSection = "appearance" | "updates" | "data" | "about";
 /** The pages of an open project, in the order of its menu. */
 export const PROJECT_VIEWS = ["overview", "workflow", "tasks", "history", "files", "knowledge", "usage"] as const;
 export type ProjectView = (typeof PROJECT_VIEWS)[number];
+/** Those that are about the open run: what is picked in one stays open in the others. */
+const RUN_VIEWS: readonly ProjectView[] = ["workflow", "tasks", "history"];
 /** The two sides some of them have. */
 export interface ViewSides {
   workflow: "tree" | "list";
   history: "activity" | "runs";
   knowledge: "notes" | "memory";
 }
+/** What the user picked of them; whether the tree or the list comes first depends on the width of the window. */
+export type PickedSides = Omit<ViewSides, "workflow"> & { workflow: ViewSides["workflow"] | null };
 export type AgentsTab = "agents" | "teams" | "workflows";
-
-export interface Notice {
-  kind: "error" | "info";
-  text: string;
-}
 
 /** Files two PCs changed in the same place, waiting for the user to pick a version. */
 export interface Clash {
@@ -55,9 +55,9 @@ export interface Clash {
 
 export interface State {
   page: Page;
-  /** Kept here so changing the language, which redraws every page, keeps the user in place. */
-  settingsSection: SettingsSection;
   agentsTab: AgentsTab;
+  /** The Agents page says how to let some of them run commands, as the task that needs it asked for. */
+  commandsHelp: boolean;
   language: Language;
   theme: Theme;
   overview: Overview | null;
@@ -66,10 +66,10 @@ export interface State {
   /** Workspace: false shows Home (the project list), true shows the open project. */
   inProject: boolean;
   view: ProjectView;
-  sides: ViewSides;
+  sides: PickedSides;
   /** The box, task or agent whose details are open beside the page; a node id of the tree. */
   picked: string | null;
-  /** The floating Instant Chat, opened from the logo. */
+  /** The questions about the open project, beside its pages. Only one thing is open there at a time. */
   chatOpen: boolean;
   /** "Let agents run commands": used by a new run and by Retry. */
   allowShell: boolean;
@@ -97,9 +97,13 @@ export interface State {
   chatSending: boolean;
   /** The answer being written, as far as it has arrived. */
   chatStream: string;
-  /** Text handed to the command bar (from a chat suggestion); the bar takes it and clears it. */
+  /** Text handed to the box for the next task (from a chat suggestion); the box takes it and clears it. */
   draft: string | null;
-  notice: Notice | null;
+  /** Something on the open page was changed and not saved. */
+  unsaved: boolean;
+  /** What waits until the user has said that those changes may go. */
+  leaving: (() => void) | null;
+  toasts: readonly Toast[];
   /** This PC among the user's PCs. */
   pcs: Pcs | null;
   /** How the open project compares with the other PCs; `null` until they were asked. */
@@ -116,6 +120,11 @@ export interface State {
  * start: cut in the middle, the rest would show as raw text.
  */
 const LIVE_LIMIT = 200_000;
+
+function savedSide(): PickedSides["workflow"] {
+  const side = localStorage.getItem("noah.workflowSide");
+  return side === "tree" || side === "list" ? side : null;
+}
 
 function savedRunTeams(): string[] {
   try {
@@ -138,8 +147,8 @@ function savedCli(): ProviderId {
 
 let state: State = {
   page: "workspace",
-  settingsSection: "appearance",
   agentsTab: "agents",
+  commandsHelp: false,
   language: savedLanguage(),
   theme: savedTheme(),
   overview: null,
@@ -147,7 +156,7 @@ let state: State = {
   project: localStorage.getItem("noah.project"),
   inProject: false,
   view: "workflow",
-  sides: { workflow: localStorage.getItem("noah.workflowSide") === "list" ? "list" : "tree", history: "activity", knowledge: "notes" },
+  sides: { workflow: savedSide(), history: "activity", knowledge: "notes" },
   picked: null,
   chatOpen: false,
   allowShell: false,
@@ -168,7 +177,9 @@ let state: State = {
   chatSending: false,
   chatStream: "",
   draft: null,
-  notice: null,
+  unsaved: false,
+  leaving: null,
+  toasts: [],
   pcs: null,
   sharing: null,
   pulling: false,
@@ -199,15 +210,20 @@ export function useStore<T>(selector: (state: State) => T): T {
   return useSyncExternalStore(subscribe, () => selector(state));
 }
 
-export function notify(kind: Notice["kind"], text: string): void {
-  set({ notice: { kind, text } });
+let toastCount = 0;
+
+/** Says for a moment what came of something, and maybe how to take it back. At most three are in view, and the same
+ *  one is not said twice at once. */
+export function notify(kind: "error" | "info", text: string, action?: NonNullable<Toast["action"]>): void {
+  const others = state.toasts.filter((toast) => toast.text !== text);
+  set({ toasts: [...others.slice(-2), { id: ++toastCount, text, tone: kind === "error" ? "danger" : "good", ...(action && { action }) }] });
 }
 
-export function dismissNotice(): void {
-  set({ notice: null });
+export function dropToast(id: number): void {
+  set({ toasts: state.toasts.filter((toast) => toast.id !== id) });
 }
 
-/** Runs an action and shows its error, if any, as a notice. */
+/** Runs an action and says its error, if any. */
 export async function attempt<T>(work: () => Promise<T>): Promise<T | undefined> {
   try {
     return await work();
@@ -217,15 +233,24 @@ export async function attempt<T>(work: () => Promise<T>): Promise<T | undefined>
   }
 }
 
+/** Opens a web page in the browser of the user. */
+export function openLink(href: string): void {
+  void attempt(() => api.openLink(href));
+}
+
 // ----- appearance and navigation
 
 export function applyTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme;
 }
 
+/** The title bar in the colour of the page. Without it the window still works, so a failure says nothing. */
+const frameLike = (theme: Theme) => void api.setLook(theme).catch(() => undefined);
+
 export function setTheme(theme: Theme): void {
   localStorage.setItem("noah.theme", theme);
   applyTheme(theme);
+  frameLike(theme);
   set({ theme });
 }
 
@@ -234,32 +259,41 @@ export function setLanguage(language: Language): void {
   set({ language });
 }
 
+/** While something was changed and not saved, leaving it asks first. */
+export function setUnsaved(unsaved: boolean): void {
+  if (unsaved !== state.unsaved) set({ unsaved });
+}
+
+/** Goes at once, or when the user has said that what was not saved may be lost. */
+export function leave(run: () => void): void {
+  if (state.unsaved) set({ leaving: run });
+  else run();
+}
+
+export function answerLeave(really: boolean): void {
+  const run = state.leaving;
+  set({ leaving: null, ...(really && { unsaved: false }) });
+  if (really) run?.();
+}
+
 export function go(page: Page): void {
-  set({ page });
+  leave(() => set({ page, picked: null, chatOpen: false }));
 }
 
-export function openSettings(section: SettingsSection): void {
-  set({ settingsSection: section });
-}
-
-export function openAgentsTab(tab: AgentsTab): void {
-  set({ agentsTab: tab });
+/** The agents, the teams or the workflows, which are one page. */
+export function openAgents(tab: AgentsTab = "agents"): void {
+  leave(() => set({ page: "agents", agentsTab: tab, picked: null, chatOpen: false }));
 }
 
 /** A page of the open project; `side` when it has two. */
 export function openView(view: ProjectView, side?: Partial<ViewSides>): void {
   if (side?.workflow) localStorage.setItem("noah.workflowSide", side.workflow);
-  set({ page: "workspace", inProject: state.project !== null, view, ...(side && { sides: { ...state.sides, ...side } }) });
+  leave(() => set({ page: "workspace", inProject: state.project !== null, view, ...(!RUN_VIEWS.includes(view) && { picked: null }), ...(side && { sides: { ...state.sides, ...side } }) }));
 }
 
 /** Opens or closes the details beside the page. */
 export function pick(id: string | null): void {
-  set({ picked: id });
-}
-
-/** The Teams tab of the Agents page. */
-export function openTeams(): void {
-  set({ page: "agents", agentsTab: "teams" });
+  set(id === null ? { picked: null } : { picked: id, chatOpen: false });
 }
 
 // ----- loading
@@ -317,6 +351,7 @@ async function loadProjectData(): Promise<void> {
 
 export async function init(): Promise<void> {
   applyTheme(state.theme);
+  frameLike(state.theme);
   await loadOverview();
   await attempt(loadTeam);
   await attempt(loadRuns);
@@ -365,6 +400,12 @@ export async function removeProjects(paths: string[]): Promise<boolean> {
   return true;
 }
 
+/** Puts projects back that were just taken off. */
+export async function putBackProjects(projects: readonly ProjectRow[]): Promise<void> {
+  await attempt(() => api.putBackProjects(projects));
+  await loadOverview();
+}
+
 export async function renameProject(path: string, name: string): Promise<boolean> {
   if (!(await attempt(() => api.renameProject(path, name)))) return false;
   await loadOverview();
@@ -383,23 +424,24 @@ export async function revealProject(path: string): Promise<void> {
   await attempt(() => api.revealProject(path));
 }
 
-/** Opens a project from Home. */
-export async function openProject(path: string): Promise<void> {
+/** Opens a project of the list. */
+export function openProject(path: string): void {
+  leave(() => void enterProject(path));
+}
+
+async function enterProject(path: string): Promise<void> {
   set({ page: "workspace", inProject: true, view: "workflow", picked: null });
   if (path !== state.project) await selectProject(path);
   await attempt(() => api.markProjectOpened(path));
   await loadOverview();
 }
 
-/** The sidebar's Workspace always shows the list of projects. */
-export function openWorkspaceHome(): void {
-  set({ page: "workspace", inProject: false });
-  void loadOverview();
-}
-
+/** The list of projects. */
 export function goHome(): void {
-  set({ inProject: false });
-  void loadOverview();
+  leave(() => {
+    set({ page: "workspace", inProject: false, picked: null, chatOpen: false });
+    void loadOverview();
+  });
 }
 
 export async function selectRun(id: string): Promise<void> {
@@ -671,15 +713,19 @@ export function setDraft(draft: string | null): void {
   set({ draft });
 }
 
-/** A task Instant Chat suggested: it goes to the open project's command bar to check and start. */
+/** A task the chat suggested: it goes to the open project's box for tasks, to be checked and started. */
 export function applySuggestion(text: string): void {
   set({ draft: text, page: "workspace", inProject: state.project !== null, view: "workflow", chatOpen: false });
 }
 
-/** To the Agents page to let some run commands. The request typed so far waits in the command bar. */
+/** To the Agents page to let some run commands. The request typed so far waits in the box for tasks. */
 export function chooseCommandAgents(requirement: string): void {
-  set({ draft: requirement.trim() === "" ? null : requirement, page: "agents", agentsTab: "agents" });
-  notify("info", t("workspace.commandsHow"));
+  openAgents();
+  set({ draft: requirement.trim() === "" ? null : requirement, commandsHelp: true });
+}
+
+export function closeCommandsHelp(): void {
+  set({ commandsHelp: false });
 }
 
 export function setRunTeams(runTeams: string[]): void {
@@ -692,23 +738,65 @@ export function setAllowShell(allowShell: boolean): void {
 }
 
 export function setChatOpen(chatOpen: boolean): void {
-  set({ chatOpen });
+  set(chatOpen ? { chatOpen, picked: null } : { chatOpen });
 }
 
-// ----- team
+// ----- the AI team
 
-export function setAgents(agents: AgentDefinition[]): void {
-  set({ agents });
+/** Saves them one after the other. How many could not be. */
+export async function saveAgents(agents: readonly AgentDefinition[], create = false): Promise<number> {
+  let kept: AgentDefinition[] | undefined;
+  let failed = 0;
+  for (const agent of agents) {
+    const saved = await attempt(() => api.saveAgent(agent, create));
+    if (saved) kept = saved;
+    else failed += 1;
+  }
+  if (kept) set({ agents: kept });
+  return failed;
 }
 
-export function setTeams(teams: Team[]): void {
-  set({ teams });
+/** Deletes them one after the other. How many could not be. */
+export async function deleteAgents(ids: readonly string[]): Promise<number> {
+  let kept: AgentDefinition[] | undefined;
+  let failed = 0;
+  for (const id of ids) {
+    const left = await attempt(() => api.deleteAgent(id));
+    if (left) kept = left;
+    else failed += 1;
+  }
+  if (kept) set({ agents: kept });
+  return failed;
 }
 
-export function setOrchestrator(orchestrator: AgentDefinition): void {
-  set({ orchestrator });
+/** The agents and teams of a CSV file take the place of all there are; undefined when the user chose none. */
+export async function importAgents(): Promise<{ agents: number; teams: number } | undefined> {
+  const pack = await attempt(() => api.importAgents());
+  if (!pack) return undefined;
+  set({ agents: pack.agents, teams: pack.teams });
+  return { agents: pack.agents.length, teams: pack.teams.filter((team) => !team.builtIn).length };
 }
 
-export function setPolicies(policies: GroupPolicy[]): void {
-  set({ policies });
+export async function resetAgents(): Promise<boolean> {
+  const agents = await attempt(() => api.resetAgents());
+  if (agents) set({ agents });
+  return agents !== undefined;
+}
+
+export async function saveOrchestrator(agent: AgentDefinition): Promise<boolean> {
+  const orchestrator = await attempt(() => api.saveOrchestrator(agent));
+  if (orchestrator) set({ orchestrator });
+  return orchestrator !== undefined;
+}
+
+export async function saveTeam(team: Team): Promise<boolean> {
+  const teams = await attempt(() => api.saveTeam(team));
+  if (teams) set({ teams });
+  return teams !== undefined;
+}
+
+export async function deleteTeam(id: string): Promise<boolean> {
+  const teams = await attempt(() => api.deleteTeam(id));
+  if (teams) set({ teams });
+  return teams !== undefined;
 }

@@ -6,10 +6,10 @@ import {
   blankStep,
   canvasSize,
   connect,
-  contentSize,
   disconnect,
   freeSpot,
   moveStep,
+  NODE,
   outgoing,
   removeStep,
   renameRoutes,
@@ -94,7 +94,9 @@ describe("workflow model", () => {
     const next = moveStep(workflow, node.id, { x: 333, y: -50 });
     expect(step(next, 1).position).toEqual({ x: 340, y: 0 });
     expect(moved.nodes.length).toBe(7);
-    expect(canvasSize(workflow).width).toBeGreaterThan(contentSize(workflow).width);
+    const last = step(workflow, 6);
+    expect(canvasSize(workflow).width).toBeGreaterThan(last.position.x + NODE.w);
+    expect(canvasSize(moveStep(workflow, last.id, { x: 3000, y: 900 }))).toEqual({ width: 3240, height: 1016 });
   });
 
   it("puts a new step next to the selected one, below anything in the way", () => {
@@ -104,6 +106,10 @@ describe("workflow model", () => {
     const spot = freeSpot(workflow, review);
     expect(spot.x).toBe(review.position.x + 240);
     expect(spot.y).toBeGreaterThan(review.position.y);
+    // The names of a decision's two ways stand between it and what follows.
+    const decision = step(workflow, 3);
+    expect(freeSpot(workflow, decision).x - decision.position.x).toBe(300);
+    expect(step(workflow, 4).position.x - decision.position.x).toBe(300);
     const lone = freeSpot(workflow, step(workflow, 6));
     expect(lone).toEqual({ x: step(workflow, 6).position.x + 240, y: step(workflow, 6).position.y });
   });

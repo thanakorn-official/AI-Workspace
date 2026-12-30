@@ -1,15 +1,16 @@
 /** The Agent Tree: who works on what, live. Drag to move; the mouse wheel (around the pointer) or the buttons zoom. */
-import { ChevronDown, ChevronRight, Eye, EyeOff, Minus, Network, Plus, Scan, Users, Workflow } from "lucide-react";
+import { IconButton, Popover } from "@noah/ui";
+import { ChevronDown, ChevronRight, CircleHelp, Eye, EyeOff, Minus, Plus, Scan, Users, Workflow } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { AgentDefinition } from "../bindings/AgentDefinition";
-import type { AgentGroup } from "../bindings/AgentGroup";
-import type { GroupPolicy } from "../bindings/GroupPolicy";
 import type { Team } from "../bindings/Team";
 import type { TaskRow } from "../bindings/TaskRow";
 import { t } from "../i18n";
 import { following } from "../agents/bulk";
 import { selectTeam, useStore } from "../state/store";
-import { ProviderIcon, StatusChip, modelLabel } from "../ui/common";
+import { LeadIcon, modelLabel, ProviderLogo, providerName, Status } from "../ui/common";
+import { toneOf } from "./activity-model";
+import { Legend } from "./Legend";
 import { buildTree, laneOf, nodeId, workflowOf, type TreeNode } from "./tree-model";
 
 interface View {
@@ -20,23 +21,15 @@ interface View {
 
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 1.6;
-const READABLE_ZOOM = 1;
+/** All of it is shown down to this; where it would be smaller still, it begins with the Orchestrator at the next. */
+const WHOLE_ZOOM = 0.5;
+const LEAST_ZOOM = 0.6;
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
-
-export function groupName(group: AgentGroup): string {
-  return t(`group.${group}`);
-}
 
 /** The CLI an agent uses, and its model when one is chosen. */
 function agentLine(agent: AgentDefinition): string {
-  const cli = t(`provider.${agent.providerId}`);
-  return agent.modelId === "auto" ? cli : `${cli} · ${modelLabel(agent.modelId)}`;
-}
-
-export function policySummary(policy: GroupPolicy | undefined): string {
-  if (!policy) return "";
-  const checks = policy.orchestratorSignoff ? t("policy.reviewAndSignoff") : policy.review ? t("policy.review") : t("policy.checksOnly");
-  return t("policy.summary", { tries: policy.maxAttempts, checks });
+  const cli = providerName(agent.providerId);
+  return agent.modelId === "auto" ? cli : `${cli}, ${modelLabel(agent.modelId)}`;
 }
 
 interface NodeProps {
@@ -53,76 +46,57 @@ interface NodeProps {
   onOpen: (node: TreeNode) => void;
 }
 
-function NodeBox({ node, selected, agent, task, team, workflow, onSelect, onToggle, onOpen }: NodeProps) {
+/** What a box says: its name, and a line under it. */
+function wordsOf({ node, agent, task, team, workflow }: NodeProps): [title: string, sub: string] {
+  switch (node.kind) {
+    case "orchestrator":
+      // A workflow run has no Orchestrator: the drawn steps are the plan.
+      return workflow !== null ? [workflow, t("tree.workflowRoot")] : [t("tree.orchestrator"), agent ? agentLine(agent) : ""];
+    case "team":
+      return [team?.name ?? t("tree.otherTeam"), node.collapsed ? t("tree.hiddenAgents", { count: node.hidden }) : (team?.description ?? t("tree.otherTeamAbout"))];
+    case "agent":
+      return [
+        agent?.name ?? (node.agentId || t("tree.unassigned")),
+        node.collapsed && node.hidden > 0 ? t("tree.hiddenTasks", { count: node.hidden }) : node.missing ? t("tree.missingAgent") : node.disabled ? t("tree.disabled") : agent ? agentLine(agent) : "",
+      ];
+    default:
+      return [task?.task.title ?? node.taskId ?? "", task && task.attempt > 1 ? t("tree.attempt", { attempt: task.attempt }) : ""];
+  }
+}
+
+function NodeBox(props: NodeProps) {
+  const { node, selected, agent, workflow, onSelect, onToggle, onOpen } = props;
   const style = { left: node.x, top: node.y, width: node.w, height: node.h };
   if (node.kind === "idle" || node.kind === "more") {
     return (
-      <button type="button" className="node-idle" data-kind={node.kind} style={style} onClick={() => onOpen(node)} title={t(node.kind === "idle" ? "tree.showIdle" : "tree.showTasks")}>
-        <Plus size={13} aria-hidden="true" />
+      <button type="button" className="node-more" data-kind={node.kind} style={style} onClick={() => onOpen(node)} title={t(node.kind === "idle" ? "tree.showIdle" : "tree.showTasks")}>
+        <Plus size={14} aria-hidden="true" />
         {t(node.kind === "idle" ? "tree.idleAgents" : "tree.moreTasks", { count: node.hidden })}
       </button>
     );
   }
-  const canCollapse = node.kind === "team" || (node.kind === "agent" && node.children > 0);
-  let title = "";
-  let sub = "";
-  if (node.kind === "orchestrator" && workflow !== null) {
-    // A workflow run has no Orchestrator: the drawn steps are the plan.
-    title = workflow;
-    sub = t("tree.workflowRoot");
-  } else if (node.kind === "orchestrator") {
-    title = t("tree.orchestrator");
-    sub = agent ? agentLine(agent) : "";
-  } else if (node.kind === "team") {
-    title = team?.name ?? t("tree.otherTeam");
-    sub = node.collapsed ? t("tree.hiddenAgents", { count: node.hidden }) : (team?.description ?? t("tree.otherTeamAbout"));
-  } else if (node.kind === "agent") {
-    title = agent?.name ?? (node.agentId ? node.agentId : t("tree.unassigned"));
-    sub = node.missing
-      ? t("tree.missingAgent")
-      : node.disabled
-        ? t("tree.disabled")
-        : agent
-          ? agentLine(agent)
-          : "";
-    if (node.collapsed && node.hidden > 0) sub = t("tree.hiddenTasks", { count: node.hidden });
-  } else {
-    title = task?.task.title ?? node.taskId ?? "";
-  }
-  const chip = node.kind !== "team" && node.status !== "idle" && <StatusChip status={node.status} />;
+  const [title, sub] = wordsOf(props);
+  const status = node.kind !== "team" && node.status !== "idle" && <Status status={node.status} />;
+  const line = sub && <span className="node-sub">{sub}</span>;
   return (
-    <div
-      className={`node node-${node.kind}`}
-      data-group={node.group ?? undefined}
-      data-status={node.status}
-      data-selected={selected || undefined}
-      data-disabled={node.disabled || undefined}
-      style={style}
-    >
+    <div className="node" data-kind={node.kind} data-status={node.status} data-tone={node.kind === "team" ? undefined : toneOf(node.status)} data-selected={selected ? "" : undefined} data-off={node.disabled ? "" : undefined} style={style}>
       <button type="button" className="node-main" aria-pressed={selected} title={title} onClick={() => onSelect(node.id)}>
-        {node.kind === "orchestrator" && (workflow === null ? <Network size={22} aria-hidden="true" /> : <Workflow size={22} aria-hidden="true" />)}
+        {node.kind === "orchestrator" && (workflow === null ? <LeadIcon size={22} /> : <Workflow size={22} aria-hidden="true" />)}
         {node.kind === "team" && <Users size={19} aria-hidden="true" />}
-        {node.kind === "agent" && agent && <ProviderIcon provider={agent.providerId} size={20} />}
+        {node.kind === "agent" && agent && <ProviderLogo provider={agent.providerId} size={22} />}
         <span className="node-text">
           <span className="node-title">{title}</span>
-          {sub && node.kind !== "agent" && <span className="node-sub">{sub}</span>}
-          {node.kind === "agent" && <span className="node-state">{chip}<span className="node-sub">{sub}</span></span>}
-          {node.kind === "task" && <span className="node-state">{chip}{task && task.attempt > 1 && <span className="node-sub">{t("tree.attempt", { attempt: task.attempt })}</span>}</span>}
+          {node.kind === "agent" || node.kind === "task" ? (status || line) && <span className="node-state">{status}{line}</span> : line}
         </span>
         {node.kind === "team" && node.children > 0 && <span className="node-count" title={t("go.count", { done: node.done, total: node.children })}>{node.done}/{node.children}</span>}
-        {node.kind === "orchestrator" && chip}
+        {node.kind === "orchestrator" && status}
       </button>
-      {canCollapse && (
-        <button
-          type="button"
-          className="node-toggle"
-          aria-expanded={!node.collapsed}
-          aria-label={node.collapsed ? t("tree.expand", { name: title }) : t("tree.collapse", { name: title })}
-          onClick={() => onToggle(node.id)}
-        >
-          {node.collapsed ? <ChevronRight size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
+      {(node.kind === "team" || (node.kind === "agent" && node.children > 0)) && (
+        <button type="button" className="node-toggle" aria-expanded={!node.collapsed} aria-label={t(node.collapsed ? "tree.expand" : "tree.collapse", { name: title })} onClick={() => onToggle(node.id)}>
+          {node.collapsed ? <ChevronRight size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
         </button>
       )}
+      {node.kind === "team" && node.children > 0 && <span className="node-done" aria-hidden="true" style={{ width: `${(node.done / node.children) * 100}%` }} />}
     </div>
   );
 }
@@ -151,11 +125,10 @@ export function AgentTree({ selected, onSelect }: { selected: string | null; onS
   );
   const agentById = useMemo(() => new Map(agents.map((agent) => [agent.id, following(agent, orchestrator)])), [agents, orchestrator]);
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.taskId, task])), [tasks]);
-  const groupOf = useMemo(() => new Map(tree.nodes.map((node) => [node.id, node.group])), [tree]);
 
   // A fit asked for while the tree's tab is hidden waits until the tab shows again.
   const fitPending = useRef(false);
-  const fit = useCallback(() => {
+  const fit = useCallback((all = false) => {
     const element = canvas.current;
     if (!element) return;
     if (element.clientWidth === 0) {
@@ -164,14 +137,17 @@ export function AgentTree({ selected, onSelect }: { selected: string | null; onS
     }
     fitPending.current = false;
     const pad = 28;
-    // Fit the width; fit the height too, but never below a size that stays readable. What does not
-    // fit below is reached by scrolling.
+    // All of the width, and never larger than the words around the tree. A tall one begins at its top;
+    // only when all of it is asked for does it shrink to the height too.
     const widthFit = (element.clientWidth - pad * 2) / tree.width;
     const heightFit = (element.clientHeight - pad * 2) / tree.height;
-    // A small tree is enlarged to fill a big window, up to a size that stays crisp.
-    const k = clamp(Math.min(widthFit, Math.max(heightFit, READABLE_ZOOM)), MIN_ZOOM, 1.4);
-    setView({ k, x: Math.max(pad, (element.clientWidth - tree.width * k) / 2), y: pad });
-  }, [tree.width, tree.height]);
+    const k = clamp(all ? Math.min(widthFit, heightFit) : widthFit, all || widthFit >= WHOLE_ZOOM ? MIN_ZOOM : LEAST_ZOOM, 1);
+    const spare = element.clientWidth - tree.width * k;
+    // Too wide even so: it begins with the Orchestrator in the middle.
+    const root = tree.nodes[0];
+    const x = spare >= pad * 2 || !root ? Math.max(pad, spare / 2) : clamp(element.clientWidth / 2 - (root.x + root.w / 2) * k, spare - pad, pad);
+    setView({ k, x, y: pad });
+  }, [tree]);
 
   // The tree fits the window when the team loads, another run opens, its plan arrives or the window
   // is resized; never on other live updates, so a view the user moved stays put while agents work.
@@ -256,7 +232,7 @@ export function AgentTree({ selected, onSelect }: { selected: string | null; onS
   }, []);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || (event.target as HTMLElement).closest(".node, .node-idle, .canvas-tools")) return;
+    if (event.button !== 0 || (event.target as HTMLElement).closest(".node, .node-more, .canvas-tools, .ui-popover")) return;
     drag.current = { x: event.clientX, y: event.clientY, view };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -281,18 +257,12 @@ export function AgentTree({ selected, onSelect }: { selected: string | null; onS
     });
 
   return (
-    <section className="tree-panel" aria-label={t("tree.label")}>
-      <div
-        ref={canvas}
-        className="canvas"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-      >
+    <section id="tree" className="tree" aria-label={t("tree.label")}>
+      <div ref={canvas} className="canvas" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}>
         <div className="world" style={{ width: tree.width, height: tree.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
-          <svg className="edges" width={tree.width} height={tree.height} aria-hidden="true">
+          <svg width={tree.width} height={tree.height} aria-hidden="true">
             {tree.edges.map((edge) => (
-              <path key={edge.id} d={edge.path} className={`edge edge-${edge.kind}`} data-group={groupOf.get(edge.to) ?? undefined} data-active={edge.active || undefined} />
+              <path key={edge.id} d={edge.path} data-kind={edge.kind} data-active={edge.active ? "" : undefined} data-near={selected !== null && (edge.from === selected || edge.to === selected) ? "" : undefined} />
             ))}
           </svg>
           {tree.nodes.map((node) => (
@@ -310,21 +280,15 @@ export function AgentTree({ selected, onSelect }: { selected: string | null; onS
             />
           ))}
         </div>
-        {tasks.length === 0 && !detail?.session?.plan && (
-          <p className="canvas-hint">{runId ? t("tree.noTasks") : t("tree.noRun")}</p>
-        )}
-        <div className="canvas-tools" role="toolbar" aria-label={t("tree.tools")}>
-          {tasks.length > 0 && (
-            <button type="button" aria-pressed={showIdle} onClick={() => setShowIdle((value) => !value)} title={showIdle ? t("tree.hideIdle") : t("tree.showIdle")}>
-              {showIdle ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-              <span className="visually-hidden">{showIdle ? t("tree.hideIdle") : t("tree.showIdle")}</span>
-            </button>
-          )}
-          <button type="button" onClick={() => zoomAt(1 / 1.2)} title={t("tree.zoomOut")}><Minus size={15} aria-hidden="true" /><span className="visually-hidden">{t("tree.zoomOut")}</span></button>
-          <span className="zoom-level" aria-live="polite">{Math.round(view.k * 100)}%</span>
-          <button type="button" onClick={() => zoomAt(1.2)} title={t("tree.zoomIn")}><Plus size={15} aria-hidden="true" /><span className="visually-hidden">{t("tree.zoomIn")}</span></button>
-          <button type="button" onClick={fit} title={t("tree.fit")}><Scan size={15} aria-hidden="true" /><span className="visually-hidden">{t("tree.fit")}</span></button>
-        </div>
+      </div>
+      {tasks.length === 0 && !detail?.session?.plan && <p className="canvas-hint">{t(runId ? "tree.noTasks" : "tree.noRun")}</p>}
+      <div className="canvas-tools" role="toolbar" aria-label={t("tree.tools")}>
+        {tasks.length > 0 && <IconButton id="show-idle" small kind="quiet" icon={showIdle ? EyeOff : Eye} name={t(showIdle ? "tree.hideIdle" : "tree.showIdle")} aria-pressed={showIdle} onClick={() => setShowIdle((value) => !value)} />}
+        <IconButton small kind="quiet" icon={Minus} name={t("tree.zoomOut")} onClick={() => zoomAt(1 / 1.2)} />
+        <span aria-live="polite">{Math.round(view.k * 100)}%</span>
+        <IconButton small kind="quiet" icon={Plus} name={t("tree.zoomIn")} onClick={() => zoomAt(1.2)} />
+        <IconButton small kind="quiet" icon={Scan} name={t("tree.fit")} onClick={() => fit(true)} />
+        <Popover id="open-legend" small bare kind="quiet" side="end" icon={CircleHelp} name={t("legend.title")}><Legend /></Popover>
       </div>
     </section>
   );

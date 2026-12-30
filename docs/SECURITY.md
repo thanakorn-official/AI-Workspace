@@ -82,7 +82,7 @@ a command and no agent has the tool, the task stops and the user is told what to
 Every command the CLI reports is saved in the run log: the command line, exit status and the last
 4,000 characters of output.
 
-The log also keeps each step an agent took, for the Progress tab: its words between steps, the files
+The log also keeps each step an agent took, for the Tasks page: its words between steps, the files
 it read, searched and changed, and up to 3,000 characters of each edit's change. What a read or a
 search returned is never kept, only how many lines. An edit to a file whose name suggests secrets
 (`.env`, keys, certificates, "password", "token" and the like) is logged without its text. Command

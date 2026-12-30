@@ -1,3 +1,4 @@
+import { Choice } from "@noah/ui";
 import { useState } from "react";
 import { t } from "../i18n";
 import { PERIODS, type Period } from "./tokens-model";
@@ -14,9 +15,5 @@ export function usePeriod(): [Period, (next: Period) => void] {
 }
 
 export function PeriodSwitch({ period, onPeriod }: { period: Period; onPeriod: (next: Period) => void }) {
-  return (
-    <div className="segmented" role="group" aria-label={t("tokens.period")}>
-      {(Object.keys(PERIODS) as Period[]).map((item) => <button key={item} type="button" aria-pressed={item === period} onClick={() => onPeriod(item)}>{t(`tokens.${item}`)}</button>)}
-    </div>
-  );
+  return <Choice bare label={t("tokens.period")} value={period} options={(Object.keys(PERIODS) as Period[]).map((item) => [item, t(`tokens.${item}`)] as const)} onPick={onPeriod} />;
 }

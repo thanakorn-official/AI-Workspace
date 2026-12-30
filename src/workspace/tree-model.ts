@@ -5,14 +5,11 @@
  */
 import type { RunDetail } from "../bindings/RunDetail";
 import type { AgentDefinition } from "../bindings/AgentDefinition";
-import type { AgentGroup } from "../bindings/AgentGroup";
 import type { AgentStatus } from "../bindings/AgentStatus";
 import type { SessionStatus } from "../bindings/SessionStatus";
 import type { Team } from "../bindings/Team";
 import type { TaskRow } from "../bindings/TaskRow";
 import type { TaskStatus } from "../bindings/TaskStatus";
-
-export const GROUPS: readonly AgentGroup[] = ["easy", "medium", "hard"];
 
 export const LAYOUT = {
   laneWidth: 316,
@@ -42,8 +39,6 @@ export function teamAgentIds(team: Team): string[] {
 /** The lane for tasks no team holds: an agent that was deleted, or work with no agent. */
 export const OTHER_LANE = "other";
 
-const LANE_COLOURS: readonly AgentGroup[] = ["easy", "medium", "hard"];
-
 export interface TreeNode {
   id: string;
   kind: NodeKind;
@@ -51,8 +46,6 @@ export interface TreeNode {
   y: number;
   w: number;
   h: number;
-  /** Only a colour key: lanes take the three group colours in turn. */
-  group: AgentGroup | null;
   /** The team of a lane, and of the agents and tasks in it; `OTHER_LANE` for the catch-all lane. */
   teamId: string | null;
   /** Agent nodes: the agent's id; task nodes: the assigned agent. */
@@ -240,7 +233,6 @@ export function buildTree(input: TreeInput): Tree {
     y: 0,
     w: o.w,
     h: o.h,
-    group: null,
     teamId: null,
     agentId: input.orchestrator?.id ?? null,
     taskId: null,
@@ -261,7 +253,6 @@ export function buildTree(input: TreeInput): Tree {
 
   lanes.forEach((lane, index) => {
     const left = index * (laneWidth + laneGap);
-    const colour = LANE_COLOURS[index % LANE_COLOURS.length] ?? "easy";
     const collapsedLane = input.collapsed.has(nodeId.team(lane.id));
     const laneNode: TreeNode = {
       id: nodeId.team(lane.id),
@@ -270,7 +261,6 @@ export function buildTree(input: TreeInput): Tree {
       y: groupTop,
       w: laneWidth,
       h: g.h,
-      group: colour,
       teamId: lane.id,
       agentId: null,
       taskId: null,
@@ -345,7 +335,6 @@ export function buildTree(input: TreeInput): Tree {
         y,
         w: a.w,
         h: a.h,
-        group: colour,
         teamId: lane.id,
         agentId: member.id,
         taskId: null,
@@ -378,7 +367,6 @@ export function buildTree(input: TreeInput): Tree {
           y,
           w: t.w,
           h: t.h,
-          group: colour,
           teamId: lane.id,
           agentId: member.id,
           taskId: task.taskId,
@@ -410,7 +398,6 @@ export function buildTree(input: TreeInput): Tree {
           y,
           w: t.w,
           h: IDLE_HEIGHT,
-          group: colour,
           teamId: lane.id,
           agentId: member.id,
           taskId: null,
@@ -436,7 +423,6 @@ export function buildTree(input: TreeInput): Tree {
         y,
         w: a.w,
         h: IDLE_HEIGHT,
-        group: colour,
         teamId: lane.id,
         agentId: null,
         taskId: null,

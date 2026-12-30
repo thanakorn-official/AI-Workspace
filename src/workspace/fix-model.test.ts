@@ -46,13 +46,13 @@ describe("what the user has to fix", () => {
   it("says why a run without tasks failed, and that a paused one waits", () => {
     expect(fixesOf(detail("failed", [], false, "The plan was empty"))).toMatchObject([{ kind: "run", text: "The plan was empty", action: "retry" }]);
     expect(fixesOf(detail("failed", [], false, "Codex is not signed in"))).toMatchObject([{ kind: "cli", action: "accounts" }]);
-    expect(fixesOf(detail("paused", [task("a", "ready")]))).toMatchObject([{ kind: "paused", tone: "warning", action: "resume" }]);
+    expect(fixesOf(detail("paused", [task("a", "ready")]))).toMatchObject([{ kind: "paused", tone: "warn", action: "resume" }]);
   });
 
   it("is quiet when all is well", () => {
     expect(fixesOf(detail("completed", [task("a", "completed")]))).toEqual([]);
     expect(fixesOf(detail("executing", [task("a", "running")], true))).toEqual([]);
     expect(fixesOf(null)).toEqual([]);
-    expect(fixesOf(null, "Git is missing")).toMatchObject([{ kind: "engine", action: null }]);
+    expect(fixesOf(null, "Git is missing")).toMatchObject([{ kind: "engine", action: "git" }]);
   });
 });

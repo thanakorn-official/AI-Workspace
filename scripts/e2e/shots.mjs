@@ -1,20 +1,27 @@
-// Screenshots of every screen, for checking the design by eye. Not a test: it opens the built
-// noah.exe on a data folder an end-to-end run kept (NOAH_E2E_KEEP=1), so the screens have runs,
-// chat and a workflow in them, and writes PNGs into that folder's `review` subfolder.
+// Pictures of every page of the built program, for looking at the design, with a list of what a reader would trip
+// over: controls without a name, words that are cut off, pages wider than their window and, in Thai, words in Latin
+// letters alone (names among them are right). Not a test: it opens noah.exe on the data an end-to-end run kept
+// (NOAH_E2E_KEEP=1), so the pages have runs, a conversation and a workflow in them, and writes PNGs into `review` there.
 //
 // Run: node scripts/e2e/shots.mjs <kept e2e folder> [en|th]
+// Less of it: NOAH_SHOTS_THEMES=dark NOAH_SHOTS_WIDTHS=420,1280 NOAH_SHOTS_ONLY=home,tasks
+// A long list of agents, as after an import: NOAH_SHOTS_MANY=1
 
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { built } from "./built.mjs";
-import { connect, openPage, openTab } from "./cdp.mjs";
+import { $, $$, connect, openPage, openPanel, READY } from "./cdp.mjs";
 
 const APP = process.env.NOAH_E2E_APP ?? built("release", "noah.exe");
 const PORT = 9337;
 const kept = process.argv[2];
 const language = process.argv[3] ?? "en";
 if (!kept) throw new Error("usage: node scripts/e2e/shots.mjs <kept e2e folder> [en|th]");
+const listed = (name, usual) => (process.env[name] ?? usual).split(",").filter(Boolean);
+const themes = listed("NOAH_SHOTS_THEMES", "light,dark");
+const widths = listed("NOAH_SHOTS_WIDTHS", "420,760,1024,1280,1920").map(Number);
+const only = listed("NOAH_SHOTS_ONLY", "");
 const out = join(kept, "review");
 mkdirSync(out, { recursive: true });
 
@@ -39,113 +46,121 @@ const app = spawn(APP, [], {
   },
 });
 
-try {
-  for (let waited = 0; waited < 60_000; waited += 250) {
-    try {
-      await fetch(`http://127.0.0.1:${PORT}/json`);
-      break;
-    } catch {
-      await new Promise((r) => setTimeout(r, 250));
-    }
+const AUDIT = `(() => {
+  const seen = (one) => { const box = one.getBoundingClientRect(); return box.width > 1 && box.height > 1 && getComputedStyle(one).visibility !== "hidden"; };
+  const named = (one) => one.getAttribute("aria-label") || one.title || one.textContent.trim() || [...(one.labels ?? [])].some((label) => label.textContent.trim());
+  const nameless = ${$$("button, input, select, textarea, a[href]")}.filter(seen).filter((one) => !named(one)).map((one) => one.outerHTML.slice(0, 120));
+  const cut = ${$$("button, label, summary, h1, h2, h3, .ui-badge")}.filter(seen).filter((one) => {
+    const { overflowX, textOverflow } = getComputedStyle(one);
+    return one.scrollWidth > one.clientWidth + 1 && overflowX !== "visible" && textOverflow !== "ellipsis";
+  }).map((one) => one.textContent.trim().slice(0, 60));
+  const main = ${$(".ui-main")};
+  const wide = Math.max(main.scrollWidth - main.clientWidth, document.documentElement.scrollWidth - innerWidth, 0);
+  const latin = [];
+  const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (document.documentElement.lang === "th" && words.nextNode()) {
+    const text = words.currentNode.textContent.trim();
+    if (/[a-z]{3,}/i.test(text) && !/[\\u0e00-\\u0e7f]/.test(text) && !words.currentNode.parentElement.closest("pre, code, kbd, .path") && seen(words.currentNode.parentElement)) latin.push(text.slice(0, 60));
   }
-  const page = await connect(PORT);
-  await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000);
-  // A big roster, like an imported CSV: long names must not make any page wider than the window.
+  return { nameless, cut, wide, latin };
+})()`;
+
+try {
+  let page = null;
+  for (const end = Date.now() + 60_000; !page && Date.now() < end; ) {
+    page = await connect(PORT).catch(() => null);
+    if (!page) await new Promise((r) => setTimeout(r, 250));
+  }
+  if (!page || !(await page.waitFor(READY, 30_000))) throw new Error("the window does not open");
   if (process.env.NOAH_SHOTS_MANY) {
     const all = await page.invoke("list_agents", {});
-    const base = all[0];
-    for (let i = 0; i < 80 && !all.some((a) => a.id === "many-0"); i += 1) {
-      await page.invoke("save_agent", { agent: { ...base, id: `many-${i}`, name: `Very long agent name number ${i} for testing`, specialty: "a-very-long-role-name-that-keeps-going", builtIn: false }, create: true });
+    for (let i = all.filter((one) => one.id.startsWith("many-")).length; i < 80; i++) {
+      await page.invoke("save_agent", { agent: { ...all[0], id: `many-${i}`, name: `Very long agent name number ${i} for testing`, specialty: "a-very-long-role-name-that-keeps-going", builtIn: false }, create: true });
+    }
+    if (!(await page.invoke("list_teams", {})).some((one) => one.id === "long-team")) {
+      await page.invoke("save_team", { team: { id: "long-team", name: "Technology Business & Management and Operations", description: "x", icon: "users", enabled: true, levels: [{ name: "Team", agentIds: [] }], builtIn: false } });
     }
   }
-  if (process.env.NOAH_SHOTS_MANY && !(await page.invoke("list_teams", {})).some((x) => x.id === "long-team")) {
-    await page.invoke("save_team", { team: { id: "long-team", name: "Technology Business & Management and Operations", description: "x", icon: "users", enabled: true, levels: [{ name: "Team", agentIds: [] }], builtIn: false } });
-  }
-  const rail = (name) => openPage(page, name);
-  const tab = (name) => page.click(`[...document.querySelectorAll("[role=tab], .settings-nav button")].find((b) => b.textContent.trim() === ${JSON.stringify(name)})`);
 
-  for (const theme of (process.env.NOAH_SHOTS_THEMES ?? "light,dark").split(",")) {
-    await page.ev(`localStorage.setItem("noah.language", ${JSON.stringify(language)}); localStorage.setItem("noah.theme", ${JSON.stringify(theme)}); localStorage.setItem("noah.runOptions", "open"); location.reload(); 1`);
+  /** Clicks what comes into the page, if it does. */
+  const press = async (selector) => {
+    if (!(await page.waitFor(`!!${$(selector)}`, 5_000))) throw new Error(`${selector} is not there`);
+    await page.click($(selector));
+  };
+  /** One of the three lists of the AI team page. */
+  const list = async (index) => {
+    await openPage(page, "agents");
+    await page.click(`${$$(".toolbar .ui-choice input")}[${index}]`);
+  };
+  const project = async () => {
+    if (await page.ev(`!!${$("#project-switch")}`)) return;
+    await openPage(page, "workspace");
+    await press(".projects .project-open");
+    await page.waitFor(`!!${$("#project-switch")}`);
+  };
+  const panel = (name) => [name, async () => { await project(); await openPanel(page, name); }];
+  const place = (name) => [name, () => openPage(page, name)];
+  const PAGES = [
+    ["home", async () => {
+      if (await page.ev(`!!${$("#all-projects")}`)) await page.click($("#all-projects"));
+      else await openPage(page, "workspace");
+    }],
+    ...["overview", "tree", "list", "tasks", "activity", "runs", "files", "notes", "memory", "usage"].map(panel),
+    ["task", async () => { await project(); await openPanel(page, "tree"); await press('#panel-tree .node[data-kind="task"] .node-main'); }],
+    ["options", async () => { await project(); await openPanel(page, "tree"); await press("#run-options"); }],
+    ["find", async () => { await project(); await page.key("k", { ctrl: true }); }],
+    place("chat"),
+    ["agents", () => list(0)],
+    ["agent", async () => { await list(0); await press(".agents li[data-id] .agent-who"); }],
+    ["teams", () => list(1)],
+    ["team", async () => { await list(1); await press(".agents li[data-team] button"); }],
+    ["workflows", () => list(2)],
+    ["drawing", async () => { await list(2); await press("li[data-workflow] button"); }],
+    ...["accounts", "tokens", "pcs", "settings"].map(place),
+  ].filter(([name]) => only.length === 0 || only.includes(name));
+
+  const latin = new Set();
+  let taken = 0;
+  let found = 0;
+  for (const theme of themes) {
+    // "auto" follows Windows, which is dark here, so that it can be told from "light".
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme === "auto" ? "dark" : "light" }] });
+    await page.size(1500, 900);
+    await page.ev(`localStorage.setItem("noah.language", ${JSON.stringify(language)}); localStorage.setItem("noah.theme", ${JSON.stringify(theme)}); location.reload(); 1`);
     await page.sleep(800);
-    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000);
-    for (const [width, height] of (process.env.NOAH_SHOTS_WIDTHS ?? "620,900,1280,1920").split(",").map((w) => [Number(w), 800])) {
-      await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-      const shot = async (name) => {
-        await page.sleep(600);
-        writeFileSync(join(out, `${theme}-${width}-${name}.png`), await page.screenshot());
-      };
-      await rail("workspace");
-      await page.click(`document.querySelector(".project-bar .back")`).catch(() => {});
-      await shot("home");
-      await page.click(`document.querySelector(".project-card")`).catch(() => {});
-      await openTab(page, "runs").catch(() => {});
-      await shot("runs");
-      await page.click(`document.querySelectorAll(".runs li button")[0]`).catch(() => {});
-      await shot("workspace");
-      for (const panel of ["overview", "list", "progress", "usage"]) {
-        await openTab(page, panel).catch(() => {});
-        await shot(panel);
+    await page.waitFor(READY, 30_000);
+    for (const [name, open] of PAGES) {
+      try {
+        await open();
+      } catch (error) {
+        console.log(`${theme} ${name}: ${error.message}`);
+        continue;
       }
-      await openTab(page, "tree").catch(() => {});
-      await page.click(`document.querySelector(".node-task .node-main")`).catch(() => {});
-      await shot("details");
-      await openTab(page, "tree").catch(() => {});
-      await page.click(`document.querySelector(".team-picker-button")`).catch(() => {});
-      await shot("team-picker");
-      await page.click(`document.querySelector(".team-picker-button")`).catch(() => {});
-      await openTab(page, "activity").catch(() => {});
-      await shot("activity");
-      await openTab(page, "tree").catch(() => {});
-      await openTab(page, "memory").catch(() => {});
-      await shot("memory");
-      await openTab(page, "git").catch(() => {});
-      await shot("git");
-      await openTab(page, "tree").catch(() => {});
-      await page.click(`document.querySelector(".rail .logo-button")`).catch(() => {});
-      await shot("floating-chat");
-      await page.click(`document.querySelector(".rail .logo-button")`).catch(() => {});
-      await rail("chat");
-      await shot("chat");
-      await rail("agents");
-      await page.click(`document.querySelector(".rail [data-page=agents]")`).catch(() => {});
-      await shot("agents");
-      await rail("tokens");
-      await shot("tokens");
-      await rail("agents");
-      console.log(`${theme} ${width} agents overflow:`, await page.ev(`(() => { const m = document.querySelector(".page-main"); if (!m) return "no page-main"; const r = m.getBoundingClientRect(); const bad = [...m.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().right > r.left + m.clientWidth + 1).slice(0, 4).map((e) => e.className + ":" + Math.round(e.getBoundingClientRect().right - r.left - m.clientWidth)); return (m.scrollWidth - m.clientWidth) + " " + bad.join(" | "); })()`));
-      await page.click(`document.querySelectorAll(".agent-card .agent-card-main")[1]`).catch(() => {});
-      await shot("agent-editor");
-      await rail("teams");
-      await shot("teams");
-      const wide = await page.ev(`[...document.querySelectorAll(".page-main")].map((m) => m.scrollWidth - m.clientWidth).join()`);
-      const spill = await page.ev(`(() => { const list = document.querySelector(".group-list"); const editor = document.querySelector(".team-editor"); return [...list.querySelectorAll("button")].filter((b) => b.getBoundingClientRect().right > editor.getBoundingClientRect().left + 1 && b.getBoundingClientRect().bottom <= editor.getBoundingClientRect().bottom && editor.getBoundingClientRect().left > list.getBoundingClientRect().left).length; })()`);
-      console.log(`${theme} ${width} list buttons under the editor: ${spill}; teams horizontal overflow: ${wide}, add-agent options: ${await page.ev(`document.querySelector(".add-agent")?.options.length`)}`);
-      await page.click(`document.querySelector(".page-actions .button-primary")`).catch(() => {});
-      await page.type(`document.querySelector(".team-name")`, language === "th" ? "ทีมเว็บ" : "Web team").catch(() => {});
-      await page.type(`document.querySelector(".team-field textarea")`, "Builds and styles web pages.").catch(() => {});
-      for (let i = 0; i < 3; i += 1) await page.ev(`(() => { const s = document.querySelector(".add-agent"); s.value = s.options[1].value; s.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`).catch(() => {});
-      await page.click(`document.querySelector(".icon-pick-button")`).catch(() => {});
-      await shot("team-icons");
-      await page.click(`document.querySelector(".icon-grid button[title=globe]")`).catch(() => {});
-      await shot("team-editor");
-      await rail("agents");
-      await rail("workflows");
-      await shot("workflows");
-      await rail("pcs");
-      await shot("pcs");
-      await rail("accounts");
-      await page.waitFor(`document.querySelectorAll(".cli-card").length === 3`, 30_000);
-      await shot("accounts");
-      await rail("settings");
-      for (const [index, name] of ["appearance", "updates", "data", "about"].entries()) {
-        await page.click(`document.querySelectorAll(".settings-nav button")[${index}]`).catch(() => {});
-        await shot(`settings-${name}`);
+      // The accounts ask each CLI whether it is signed in.
+      if (name === "accounts") await page.waitFor(`!${$(".ui-bones")}`, 30_000);
+      for (const width of widths) {
+        await page.size(width, 800);
+        await page.sleep(450);
+        writeFileSync(join(out, `${language}-${theme}-${width}-${name}.png`), await page.screenshot());
+        const { nameless, cut, wide, latin: words } = await page.ev(AUDIT);
+        words.forEach((word) => latin.add(word));
+        taken++;
+        if (nameless.length + cut.length + wide > 0) {
+          found++;
+          console.log(`${theme} ${width} ${name}: ${JSON.stringify({ nameless, cut, wide })}`);
+        }
       }
+      await page.size(1500, 900);
+      // Closes what stands over or beside the page.
+      await page.key("Escape");
+      await page.sleep(150);
     }
   }
-  console.log(`screenshots in ${out}`);
+  if (latin.size > 0) console.log(`in Latin letters: ${[...latin].sort().join(" | ")}`);
+  if (page.errors.length > 0) console.log(`errors in the window: ${page.errors.join(" | ")}`);
+  console.log(`${taken} pictures in ${out}, ${found} with something to look at`);
   page.close();
 } finally {
-  // Stops only the NOAH started here, with its WebView2 children.
+  // Stops only the program started here, with its WebView2 children.
   execFileSync("taskkill", ["/PID", String(app.pid), "/T", "/F"], { stdio: "ignore" });
 }

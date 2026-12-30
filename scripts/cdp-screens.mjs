@@ -13,7 +13,7 @@ import path from "node:path";
 
 const out = path.resolve(process.argv[2] ?? "cdp-screens");
 const port = Number(process.argv[3] ?? 9222);
-const pages = ["workspace", "agents", "settings"];
+const pages = ["workspace", "chat", "agents", "accounts", "tokens", "pcs", "settings"];
 const themes = ["light", "dark", "auto"];
 const languages = ["en", "th"];
 const widths = [1000, 1800];
@@ -80,9 +80,8 @@ const audit = `(() => {
       return !label;
     })
     .map((el) => el.outerHTML.slice(0, 120));
-  const clipped = [...document.querySelectorAll("button, .node-title, .chip, h1, h2, h3, label, .tag")]
+  const clipped = [...document.querySelectorAll("button, .node-title, h1, h2, h3, label, summary, .ui-badge")]
     .filter(visible)
-    .filter((el) => !el.closest(".visually-hidden"))
     .filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow !== "ellipsis" && getComputedStyle(el).overflow !== "visible")
     .map((el) => el.textContent.trim().slice(0, 60));
   const latin = [];
@@ -91,7 +90,7 @@ const audit = `(() => {
     while (walker.nextNode()) {
       const text = walker.currentNode.textContent.trim();
       const parent = walker.currentNode.parentElement;
-      if (!text || !parent || !visible(parent) || parent.closest(".mono, pre, time, .path, [lang=en], .prose, .run-requirement, .run-title p, .activity-detail, .node-sub")) continue;
+      if (!text || !parent || !visible(parent) || parent.closest("code, pre, kbd, .path, .ui-prose, .node-sub")) continue;
       if (/[a-z]{3,}/i.test(text) && !/[\\u0E00-\\u0E7F]/.test(text)) latin.push(text.slice(0, 80));
     }
   }
@@ -109,11 +108,11 @@ for (const theme of themes) {
       // Mark the old page so the wait below only passes once the reloaded one is up.
       await evaluate("window.__noahOld = true");
       await send("Page.reload", { ignoreCache: false });
-      await waitFor(`!window.__noahOld && document.querySelectorAll(".rail button").length === 3`);
-      for (const [index, page] of pages.entries()) {
-        await evaluate(`document.querySelectorAll(".rail button")[${index}].click(); true`);
-        // Settings asks each CLI whether it is signed in; give that time to answer.
-        if (page === "settings") await waitFor(`!document.body.textContent.includes(${JSON.stringify(language === "th" ? "กำลังตรวจ…" : "Checking…")})`, 30_000).catch(() => {});
+      await waitFor(`!window.__noahOld && document.querySelectorAll(".ui-nav [data-to]").length >= ${pages.length}`);
+      for (const page of pages) {
+        await evaluate(`document.querySelector(".ui-nav [data-to=${page}]").click(); true`);
+        // The accounts ask each CLI whether it is signed in; give that time to answer.
+        if (page === "accounts") await waitFor(`!document.querySelector(".ui-bones")`, 30_000).catch(() => {});
         await sleep(page === "workspace" ? 700 : 400);
         const name = `${page}-${theme}-${language}-${width}.png`;
         const shot = await send("Page.captureScreenshot", { format: "png" });

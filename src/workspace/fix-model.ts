@@ -7,12 +7,12 @@ import { reasonKind, type ReasonKind } from "./progress-model";
 /** paused: the run waits to go on. run: it failed before any task did. engine: runs cannot start on this computer. */
 export type FixKind = ReasonKind | "paused" | "run" | "engine";
 /** Where the one button of a fix leads. */
-export type FixAction = "retry" | "resume" | "accounts" | "agents" | "commands";
+export type FixAction = "retry" | "resume" | "accounts" | "agents" | "commands" | "git";
 
 export interface Fix {
   id: string;
   kind: FixKind;
-  tone: "danger" | "warning";
+  tone: "danger" | "warn";
   /** The task it is about; `null` for the run. */
   task: TaskRow | null;
   /** The reason in the engine's English. */
@@ -55,7 +55,7 @@ export function heldBy(taskId: string, tasks: readonly TaskRow[]): number {
 
 export function fixesOf(detail: Pick<RunDetail, "session" | "tasks" | "events" | "running"> | null, engineProblem: string | null = null): Fix[] {
   const fixes: Fix[] = [];
-  if (engineProblem) fixes.push({ id: "engine", kind: "engine", tone: "danger", task: null, text: engineProblem, holds: 0, action: null });
+  if (engineProblem) fixes.push({ id: "engine", kind: "engine", tone: "danger", task: null, text: engineProblem, holds: 0, action: "git" });
   const session = detail?.session;
   if (!detail || !session) return fixes;
   const { tasks, events, running } = detail;
@@ -73,7 +73,7 @@ export function fixesOf(detail: Pick<RunDetail, "session" | "tasks" | "events" |
     fixes.push({ id: "run", kind: kind === "other" ? "run" : kind, tone: "danger", task: null, text: note, holds: 0, action: ACTIONS[kind] });
   }
   if (!running && ["idle", "paused", "blocked"].includes(session.status)) {
-    fixes.push({ id: "paused", kind: "paused", tone: "warning", task: null, text: note, holds: 0, action: "resume" });
+    fixes.push({ id: "paused", kind: "paused", tone: "warn", task: null, text: note, holds: 0, action: "resume" });
   }
   return fixes;
 }

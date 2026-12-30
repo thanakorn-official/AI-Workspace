@@ -1,14 +1,15 @@
 /** How much of each signed-in account's limits is used, side by side. */
-import { RefreshCw } from "lucide-react";
+import { Bones, Button, Empty, IconButton, Problem, Section } from "@noah/ui";
+import { KeyRound, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { UsageView } from "../accounts/UsageView";
+import { Limits } from "../accounts/Limits";
 import { api, errorText } from "../api";
 import type { ProviderId } from "../bindings/ProviderId";
 import type { Usage } from "../bindings/Usage";
 import { t } from "../i18n";
 import { rustText } from "../i18n/rust-text";
 import { go } from "../state/store";
-import { ProviderIcon, providerName } from "../ui/common";
+import { ProviderLogo, providerName } from "../ui/common";
 
 interface Quota {
   provider: ProviderId;
@@ -41,21 +42,20 @@ export function QuotaLeft() {
   }, []);
   useEffect(() => { void look(); }, [look]);
   return (
-    <section>
-      <header className="section-head sub"><h2>{t("quota.title")}</h2><button type="button" disabled={busy} onClick={() => void look()}><RefreshCw size={15} aria-hidden="true" />{busy ? t("cli.checking") : t("cli.checkUsage")}</button></header>
-      {error !== "" && <p className="inline-alert" role="alert">{error}</p>}
-      {quotas === null && error === "" && <p className="hint" role="status">{t("cli.readingUsage")}</p>}
-      {quotas?.length === 0 && <p className="hint">{t("quota.none")} <button type="button" className="link" onClick={() => go("accounts")}>{t("setup.toAccounts")}</button></p>}
+    <Section title={t("quota.title")} actions={<IconButton small kind="quiet" icon={RefreshCw} turning={busy} disabled={busy} name={t("cli.checkUsage")} onClick={() => void look()} />}>
+      {error !== "" && <Problem>{error}</Problem>}
+      {quotas === null && error === "" && <Bones count={1} label={t("cli.readingUsage")} />}
+      {quotas?.length === 0 && <Empty title={t("quota.none")}><Button icon={KeyRound} onClick={() => go("accounts")}>{t("setup.toAccounts")}</Button></Empty>}
       {quotas && quotas.length > 0 && (
-        <ul className="quotas">
+        <ul className="clis quotas">
           {quotas.map(({ provider, account, usage, problem }) => (
-            <li key={provider}>
-              <h3><ProviderIcon provider={provider} size={20} />{providerName(provider)}{account !== "" && <span className="hint">{account}</span>}</h3>
-              {usage ? <UsageView usage={usage} /> : <p className="hint">{problem}</p>}
+            <li key={provider} className="cli">
+              <h3 className="with-logo"><ProviderLogo provider={provider} size={20} />{providerName(provider)}{account !== "" && <small>{account}</small>}</h3>
+              {usage ? <Limits usage={usage} /> : <p className="nothing">{problem}</p>}
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </Section>
   );
 }

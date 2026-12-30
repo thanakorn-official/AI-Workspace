@@ -2005,6 +2005,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
+name = "is-docker"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "928bae27f42bc99b60d9ac7334e3a21d10ad8f1835a4e12ec3ec0464765ed1b3"
+dependencies = [
+ "once_cell",
+]
+
+[[package]]
+name = "is-wsl"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "173609498df190136aa7dea1a91db051746d339e18476eed5ca40521f02d7aa5"
+dependencies = [
+ "is-docker",
+ "once_cell",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2452,7 +2471,7 @@ dependencies = [
 
 [[package]]
 name = "noah"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "noah-core",
  "noah-engine",
@@ -2468,6 +2487,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tempfile",
@@ -2478,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "noah-core"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2488,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "noah-engine"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "futures-util",
  "noah-core",
@@ -2505,7 +2525,7 @@ dependencies = [
 
 [[package]]
 name = "noah-gitops"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "noah-core",
  "serde",
@@ -2516,8 +2536,8 @@ dependencies = [
 
 [[package]]
 name = "noah-kit"
-version = "0.5.1"
-source = "git+https://github.com/thanakorn-official/NOAH?rev=66651e85edfe35d0d28975a71b9110ede91f7873#66651e85edfe35d0d28975a71b9110ede91f7873"
+version = "0.12.0"
+source = "git+https://github.com/thanakorn-official/NOAH?rev=debc53dd0551dc1c2dee0f8655587a8279cd4d4a#debc53dd0551dc1c2dee0f8655587a8279cd4d4a"
 dependencies = [
  "serde",
  "serde_json",
@@ -2530,7 +2550,7 @@ dependencies = [
 
 [[package]]
 name = "noah-peers"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "castnoah-share",
  "noah-gitops",
@@ -2542,7 +2562,7 @@ dependencies = [
 
 [[package]]
 name = "noah-providers"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "noah-core",
  "serde",
@@ -2556,7 +2576,7 @@ dependencies = [
 
 [[package]]
 name = "noah-store"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "noah-core",
  "rusqlite",
@@ -2570,7 +2590,7 @@ dependencies = [
 
 [[package]]
 name = "noah-tokens"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -2843,6 +2863,17 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "open"
+version = "5.4.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d8c8b8e725ad26404d6896eb2f064294a0a7b4f1d9120210d85544684c4ca95"
+dependencies = [
+ "dunce",
+ "is-wsl",
+ "libc",
+]
 
 [[package]]
 name = "openssl-probe"
@@ -4302,6 +4333,28 @@ dependencies = [
  "serde_json",
  "tauri-utils",
  "walkdir",
+]
+
+[[package]]
+name = "tauri-plugin-opener"
+version = "2.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54592c6718b42ab198bf11bda6a428a3553ca2f2f8e506df56f6a063ec328331"
+dependencies = [
+ "dunce",
+ "glob",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "open",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+ "thiserror 2.0.21",
+ "url",
+ "windows 0.62.2",
+ "zbus",
 ]
 
 [[package]]

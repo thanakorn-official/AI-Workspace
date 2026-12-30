@@ -1,19 +1,25 @@
 /** Small pieces several pages share. */
-import { IconButton, Logo } from "@noah/ui";
-import { X } from "lucide-react";
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { Badge, Button, Dialog, Logo } from "@noah/ui";
+import type { ReactNode } from "react";
+import type { ModelInfo } from "../bindings/ModelInfo";
 import type { ProviderId } from "../bindings/ProviderId";
 import { language, statusLabel, t } from "../i18n";
+import { useStore } from "../state/store";
 import { toneOf } from "../workspace/activity-model";
+import { NamedIcon } from "./icons";
 
-export function StatusChip({ status }: { status: string }) {
-  return (
-    <span className="chip" data-tone={toneOf(status)} data-status={status}>
-      <span className="chip-dot" aria-hidden="true" />
-      {statusLabel(status)}
-    </span>
-  );
+/** Where a run, a task or an agent stands, in a word; `bare` shows the dot alone. */
+export function Status({ status, bare }: { status: string; bare?: boolean }) {
+  const name = statusLabel(status);
+  return <span className="status" data-status={status} data-bare={bare ? "" : undefined}><Badge dot tone={toneOf(status)}>{bare ? <span className="ui-hidden">{name}</span> : name}</Badge></span>;
 }
+
+/** The Orchestrator's picture: the icon the user gave it, wherever it is shown. */
+export function LeadIcon({ size = 20 }: { size?: number }) {
+  const icon = useStore((state) => state.orchestrator?.icon);
+  return <NamedIcon name={icon || LEAD_ICON} size={size} />;
+}
+export const LEAD_ICON = "crown";
 
 const LOGO: Record<ProviderId, string> = { claude_code: "claude", codex_cli: "codex", antigravity: "antigravity" };
 
@@ -21,7 +27,7 @@ export function providerName(provider: ProviderId): string {
   return t(`provider.${provider}`);
 }
 
-export function ProviderIcon({ provider, size = 16 }: { provider: ProviderId; size?: number }) {
+export function ProviderLogo({ provider, size = 18 }: { provider: ProviderId; size?: number }) {
   return <Logo of={LOGO[provider]} size={size} />;
 }
 
@@ -29,83 +35,38 @@ export function modelLabel(model: string): string {
   return model === "auto" ? t("model.auto") : model;
 }
 
-export function formatTime(value: string | null | undefined): string {
+/** The models of a CLI for a list to pick from, with the chosen one even if the CLI does not name it any more. */
+export function modelOptions(models: readonly ModelInfo[], chosen: string): Array<readonly [id: string, name: string]> {
+  const named = models.filter((model) => model.id !== "auto").map((model) => [model.id, model.name] as const);
+  return [["auto", t("model.auto")], ...named, ...(chosen !== "auto" && !models.some((model) => model.id === chosen) ? [[chosen, chosen] as const] : [])];
+}
+
+const place = () => (language() === "th" ? "th-TH" : "en-GB");
+
+function format(value: string | null | undefined, options: Intl.DateTimeFormatOptions): string {
   if (!value) return "";
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(language() === "th" ? "th-TH" : "en-GB", { dateStyle: "medium", timeStyle: "short" }).format(date);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(place(), { hourCycle: "h23", ...options }).format(date);
 }
 
-export function formatClock(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(language() === "th" ? "th-TH" : "en-GB", { timeStyle: "medium" }).format(date);
+export const formatTime = (value: string | null | undefined): string => format(value, { dateStyle: "medium", timeStyle: "short" });
+export const formatClock = (value: string): string => format(value, { timeStyle: "medium" });
+
+/** The day before the time, which alone is enough today. */
+export function formatMoment(value: string | null | undefined): string {
+  const today = value !== null && value !== undefined && new Date(value).toDateString() === new Date().toDateString();
+  return format(value, today ? { timeStyle: "short" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-interface DialogProps {
-  open: boolean;
-  title: string;
-  children: ReactNode;
-  actions: ReactNode;
-  onClose: () => void;
-  /** What the X is called; "Close" unless it needs more. */
-  closeLabel?: string;
-  wide?: boolean;
-}
-
-/** A modal window with a title, its content and its buttons. Escape and the X both close it without acting. */
-export function Dialog({ open, title, children, actions, onClose, closeLabel, wide = false }: DialogProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const id = useId();
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    if (open && !element.open) element.showModal();
-    if (!open && element.open) element.close();
-  }, [open]);
+/** A question before something that matters is done. The X, Escape and a press beside it do nothing. */
+export function Confirm({ title, children, does, danger, onConfirm, onCancel }: {
+  title: string; children: ReactNode;
+  /** What the button does, in its own words. */
+  does: string;
+  danger?: boolean; onConfirm: () => void; onCancel: () => void;
+}) {
   return (
-    <dialog ref={dialog} className="dialog" data-wide={wide || undefined} aria-labelledby={id} onCancel={(event) => { event.preventDefault(); onClose(); }}>
-      <header>
-        <h2 id={id}>{title}</h2>
-        <IconButton kind="quiet" icon={X} name={closeLabel ?? t("common.close")} autoFocus onClick={onClose} />
-      </header>
-      <div className="dialog-body">{children}</div>
-      <div className="dialog-actions">{actions}</div>
-    </dialog>
-  );
-}
-
-interface ConfirmProps {
-  open: boolean;
-  title: string;
-  children: ReactNode;
-  confirmLabel: string;
-  danger?: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
-}
-
-/** A modal question with one answer. */
-export function Confirm({ open, title, children, confirmLabel, danger = false, onConfirm, onCancel }: ConfirmProps) {
-  return (
-    <Dialog
-      open={open}
-      title={title}
-      closeLabel={t("common.closeQuestion")}
-      onClose={onCancel}
-      actions={<button type="button" className={danger ? "button-danger" : "button-primary"} onClick={onConfirm}>{confirmLabel}</button>}
-    >
-      {children}
-    </Dialog>
-  );
-}
-
-export function EmptyState({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
-  return (
-    <div className="empty">
-      <h2>{title}</h2>
-      <p>{body}</p>
-      {action}
-    </div>
+    <Dialog title={title} text={children} {...(danger ? { danger } : {})} close={{ name: t("common.closeQuestion"), run: onCancel }}
+      actions={<Button kind={danger ? "danger" : "primary"} onClick={onConfirm}>{does}</Button>} />
   );
 }

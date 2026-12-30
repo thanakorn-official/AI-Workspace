@@ -12,7 +12,10 @@ export const NODE = { w: 200, h: 76 } as const;
 export const GRID = 20;
 /** Space between steps placed by NOAH. */
 export const GAP = 40;
-const MARGIN = 240;
+/** After a decision there is more: the names of its two ways stand on them. */
+const FORK = 100;
+/** Free ground right of the last step and below the lowest. */
+const MARGIN = 40;
 
 export type StepKind = "implement" | "review" | "decision" | "end";
 export type AgentNode = Extract<WorkflowNode, { type: "agent" }>;
@@ -69,7 +72,7 @@ function edge(source: string, target: string, outcome: Outcome | null, label: st
  * `instructions` fills the two working steps and the review.
  */
 export function starterWorkflow(name: string, names: StepNames, instructions: { build: string; review: string; fix: string }): WorkflowDefinition {
-  const column = (index: number) => 40 + index * (NODE.w + GAP);
+  const column = (index: number) => 40 + index * (NODE.w + GAP) + (index > 3 ? FORK - GAP : 0);
   const start: WorkflowNode = { type: "start", id: newId(), name: names.start, position: { x: column(0), y: 120 } };
   const build = { ...(blankStep("implement", { x: column(1), y: 120 }, names) as AgentNode), instruction: instructions.build };
   const review = { ...(blankStep("review", { x: column(2), y: 120 }, names) as AgentNode), instruction: instructions.review };
@@ -178,17 +181,7 @@ export function edgeMiddle(from: WorkflowNode, to: WorkflowNode): { x: number; y
   };
 }
 
-/** The right and bottom edges of the drawn steps. */
-export function contentSize(workflow: WorkflowDefinition): { width: number; height: number } {
-  let width = 0;
-  let height = 0;
-  for (const node of workflow.nodes) {
-    width = Math.max(width, node.position.x + NODE.w);
-    height = Math.max(height, node.position.y + NODE.h);
-  }
-  return { width, height };
-}
-
+/** The ground the steps need. It grows while a step is moved further out. */
 export function canvasSize(workflow: WorkflowDefinition): { width: number; height: number } {
   let width = 0;
   let height = 0;
@@ -196,7 +189,7 @@ export function canvasSize(workflow: WorkflowDefinition): { width: number; heigh
     width = Math.max(width, node.position.x + NODE.w);
     height = Math.max(height, node.position.y + NODE.h);
   }
-  return { width: Math.max(width + MARGIN, 960), height: Math.max(height + MARGIN, 480) };
+  return { width: width + MARGIN, height: height + MARGIN };
 }
 
 function overlaps(workflow: WorkflowDefinition, x: number, y: number): boolean {
@@ -209,7 +202,7 @@ function overlaps(workflow: WorkflowDefinition, x: number, y: number): boolean {
  */
 export function freeSpot(workflow: WorkflowDefinition, near: WorkflowNode | null): { x: number; y: number } {
   const right = workflow.nodes.reduce((max, node) => Math.max(max, node.position.x), 0);
-  const x = near ? near.position.x + NODE.w + GAP : right + NODE.w + GAP;
+  const x = near ? near.position.x + NODE.w + (near.type === "decision" ? FORK : GAP) : right + NODE.w + GAP;
   let y = near?.position.y ?? 120;
   while (overlaps(workflow, x, y)) y += NODE.h + GAP;
   return { x, y };

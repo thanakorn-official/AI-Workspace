@@ -1,4 +1,5 @@
 /** Turns stored run events, NOAH 2's own and those imported from NOAH 1, into activity lines. */
+import type { StateTone } from "@noah/ui";
 import type { EngineEvent } from "../bindings/EngineEvent";
 import type { ProviderId } from "../bindings/ProviderId";
 import type { StoredEvent } from "../bindings/StoredEvent";
@@ -6,36 +7,41 @@ import { en } from "../i18n/en";
 import { statusLabel, t, type MessageKey } from "../i18n";
 import { rustText } from "../i18n/rust-text";
 
-export type Tone = "neutral" | "success" | "warning" | "danger" | "review";
-
 export interface ActivityLine {
   id: string;
   time: string;
-  tone: Tone;
+  tone: StateTone;
   title: string;
   detail: string;
   taskId: string | null;
 }
 
-export function toneOf(status: string): Tone {
+/** Blue is being worked on, green is finished well, amber waits for somebody or goes round again, red went wrong. */
+export function toneOf(status: string): StateTone {
   switch (status) {
     case "completed":
-      return "success";
+      return "good";
     case "failed":
-    case "cancelled":
       return "danger";
     case "paused":
     case "interrupted":
     case "changes_requested":
     case "retrying":
     case "blocked":
-      return "warning";
+    case "awaiting_approval":
+    case "awaiting_plan_approval":
+      return "warn";
+    case "planning":
+    case "executing":
+    case "integrating":
+    case "assigned":
+    case "running":
     case "reviewing":
     case "review":
     case "verifying":
-      return "review";
+      return "accent";
     default:
-      return "neutral";
+      return "plain";
   }
 }
 
@@ -68,36 +74,42 @@ function withAccount(provider: ProviderId, account: string | null | undefined): 
   return account ? `${t(`provider.${provider}`)} ${account}` : t(`provider.${provider}`);
 }
 
+/** What a state adds to its own name: some only repeat it. */
+function beside(status: string, detail: string): string {
+  const says = rustText(detail);
+  return says === statusLabel(status) ? "" : says;
+}
+
 export function describe(event: StoredEvent, names: Names = BY_ID): ActivityLine {
   const base = { id: event.id, time: event.timestamp, taskId: null as string | null };
   const payload = event.payload;
   if (!isEngineEvent(payload)) return legacy(event);
   switch (payload.type) {
     case "run_status":
-      return { ...base, tone: toneOf(payload.status), title: t("activity.run", { status: statusLabel(payload.status) }), detail: rustText(payload.detail) };
+      return { ...base, tone: toneOf(payload.status), title: t("activity.run", { status: statusLabel(payload.status) }), detail: beside(payload.status, payload.detail) };
     case "task_status":
       return {
         ...base,
         taskId: payload.task_id,
         tone: toneOf(payload.status),
         title: t("activity.task", { task: names.task(payload.task_id), status: statusLabel(payload.status) }),
-        detail: rustText(payload.detail),
+        detail: beside(payload.status, payload.detail),
       };
     case "files_restored":
       return {
         ...base,
         taskId: payload.task_id,
-        tone: "warning",
+        tone: "warn",
         title: t("activity.restored", { count: payload.paths.length }),
-        detail: [rustText(payload.reason), payload.paths.slice(0, 8).join(", ")].filter(Boolean).join(" · "),
+        detail: [rustText(payload.reason), payload.paths.slice(0, 8).join(", ")].filter(Boolean).join(": "),
       };
     case "plan":
-      return { ...base, tone: "neutral", title: t("activity.plan", { count: payload.plan.tasks.length }), detail: payload.plan.goal };
+      return { ...base, tone: "plain", title: t("activity.plan", { count: payload.plan.tasks.length }), detail: payload.plan.goal };
     case "switched":
       return {
         ...base,
         taskId: payload.task_id,
-        tone: "warning",
+        tone: "warn",
         title: t("activity.switched", { from: withAccount(payload.from, payload.from_account), to: withAccount(payload.to, payload.to_account) }),
         detail: rustText(payload.reason),
       };
@@ -105,7 +117,7 @@ export function describe(event: StoredEvent, names: Names = BY_ID): ActivityLine
       return {
         ...base,
         taskId: payload.task_id,
-        tone: "neutral",
+        tone: "plain",
         title: t("activity.account", { agent: names.agent(payload.agent_id), account: withAccount(payload.provider, payload.account) }),
         detail: "",
       };
@@ -113,15 +125,15 @@ export function describe(event: StoredEvent, names: Names = BY_ID): ActivityLine
       const inner = payload.event;
       const who = { ...base, taskId: payload.task_id };
       if (inner.type === "command") {
-        return { ...who, tone: inner.record.failed ? "danger" : "neutral", title: t("activity.command", { agent: names.agent(payload.agent_id) }), detail: inner.record.command };
+        return { ...who, tone: inner.record.failed ? "danger" : "plain", title: t(inner.record.failed ? "activity.commandFailed" : "activity.command", { agent: names.agent(payload.agent_id) }), detail: inner.record.command };
       }
       if (inner.type === "rate_limit") {
-        return { ...who, tone: "warning", title: t("activity.rateLimit", { agent: names.agent(payload.agent_id) }), detail: inner.limit.usedPercent === null ? inner.limit.kind : `${inner.limit.kind} ${Math.round(inner.limit.usedPercent)}%` };
+        return { ...who, tone: "warn", title: t("activity.rateLimit", { agent: names.agent(payload.agent_id) }), detail: inner.limit.usedPercent === null ? inner.limit.kind : `${inner.limit.kind} ${Math.round(inner.limit.usedPercent)}%` };
       }
       if (inner.type === "session") {
-        return { ...who, tone: "neutral", title: t("activity.session", { agent: names.agent(payload.agent_id) }), detail: "" };
+        return { ...who, tone: "plain", title: t("activity.session", { agent: names.agent(payload.agent_id) }), detail: "" };
       }
-      return { ...who, tone: "neutral", title: names.agent(payload.agent_id), detail: inner.type === "text" ? inner.text : inner.type === "step" ? inner.record.subject : inner.type === "working" ? inner.subject : "" };
+      return { ...who, tone: "plain", title: names.agent(payload.agent_id), detail: inner.type === "text" ? inner.text : inner.type === "step" ? inner.record.subject : inner.type === "working" ? inner.subject : "" };
     }
   }
 }
@@ -139,7 +151,7 @@ function legacy(event: StoredEvent): ActivityLine {
     return { ...base, tone: toneOf(status), title: t("activity.run", { status: statusLabel(status) }) };
   }
   const key = `legacy.${event.type}`;
-  const tone: Tone = event.type.endsWith(".failed") || field("verdict") === "FAIL" ? "danger" : event.type === "session.completed" ? "success" : "neutral";
+  const tone: StateTone = event.type.endsWith(".failed") || field("verdict") === "FAIL" ? "danger" : event.type === "session.completed" ? "good" : "plain";
   if (!(key in en)) return { ...base, tone, title: event.type };
   return { ...base, tone, title: t(key as MessageKey, { agent: field("agentId"), task: field("taskId"), verdict: field("verdict") }) };
 }

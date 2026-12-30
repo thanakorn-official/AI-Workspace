@@ -1,29 +1,30 @@
-/** An open project: its pages, the run they are about, the details of what is picked, and the box for the next task. */
-import { useEffect, useState, type ReactNode } from "react";
+/** An open project: the run its pages are about, the open page, and the box for the next task. */
+import { Button, Choice, Page, useMedia } from "@noah/ui";
+import { MessageCircleQuestionMark } from "lucide-react";
+import { useEffect, type ReactNode } from "react";
 import { api } from "../api";
 import { t, type MessageKey } from "../i18n";
-import { attempt, go, openView, pick, useStore, NONE, type ProjectView, type ViewSides } from "../state/store";
+import { PullButton, useSharing } from "../pcs/Sync";
+import { attempt, go, NONE, openView, pick, setChatOpen, useStore, type ProjectView, type ViewSides } from "../state/store";
 import { ProjectUsage } from "../tokens/ProjectUsage";
-import { Activity, Runs } from "./ActivityPanel";
 import { AgentTree } from "./AgentTree";
-import { CommandBar } from "./CommandBar";
+import { Changes } from "./Changes";
 import { FirstHelp, FirstQuestion } from "./FirstTask";
-import { GitPanel } from "./GitPanel";
-import { GoStrip } from "./GoStrip";
-import { Home, projectName } from "./Home";
-import { Inspector } from "./Inspector";
-import { ListView } from "./ListView";
+import { NotReady } from "./Fixes";
+import { Activity, Runs } from "./History";
 import { MemoryPanel } from "./MemoryPanel";
+import { projectName } from "./names";
 import { Overview } from "./Overview";
-import { ProgressPanel } from "./ProgressPanel";
-import { RunHead } from "./RunHead";
+import { RunCard } from "./RunCard";
 import { SetupDialog, type SetupRequest } from "./SetupDialog";
 import { SharedNotes } from "./SharedNotes";
-import { TopBar } from "./TopBar";
+import { TaskBox } from "./TaskBox";
+import { TaskList } from "./TaskList";
+import { TaskTable } from "./TaskTable";
 import { nodeId } from "./tree-model";
 import { viewAbout, viewName } from "./views";
 
-type Panel = "overview" | "tree" | "list" | "progress" | "activity" | "runs" | "git" | "notes" | "memory" | "usage";
+type Panel = "overview" | "tree" | "list" | "tasks" | "activity" | "runs" | "files" | "notes" | "memory" | "usage";
 
 /** The pages with two sides, and what their switch says. */
 const SIDES: { [View in keyof ViewSides]: ReadonlyArray<readonly [side: ViewSides[View], label: MessageKey]> } = {
@@ -33,120 +34,82 @@ const SIDES: { [View in keyof ViewSides]: ReadonlyArray<readonly [side: ViewSide
 };
 
 /** These pages are about the project, not about a run or the next task. */
-const ALONE: readonly ProjectView[] = ["knowledge", "usage"];
+const ALONE: readonly ProjectView[] = ["files", "knowledge", "usage"];
+
+/** The tree needs room to be read: until the user picks one, a window with only a rail for a menu shows the list. */
+function useSides(): ViewSides {
+  const picked = useStore((state) => state.sides);
+  const narrow = useMedia("(max-width: 980px)");
+  return { ...picked, workflow: picked.workflow ?? (narrow ? "list" : "tree") };
+}
 
 const isTwoSided = (view: ProjectView): view is keyof ViewSides => view in SIDES;
 
-function panelOf(view: ProjectView, sides: ViewSides): Panel {
-  if (isTwoSided(view)) return sides[view];
-  return view === "tasks" ? "progress" : view === "files" ? "git" : view;
+function SideSwitch<View extends keyof ViewSides>({ view }: { view: View }) {
+  const side = useSides()[view];
+  return <Choice bare label={viewName(view)} value={side} options={SIDES[view].map(([name, label]) => [name, t(label)] as const)} onPick={(next) => openView(view, { [view]: next })} />;
 }
 
-function PanelBox({ name, open, children }: { name: Panel; open: Panel; children: ReactNode }) {
-  const twoSided = Object.values(SIDES).some((sides) => sides.some(([side]) => side === name));
+/** The open page. Nearly all of them stay mounted, so the tree keeps its zoom and position, the history
+ *  keeps following new lines, and notes being written in the memory are not lost. */
+function Panels({ open, onSetup }: { open: Panel; onSetup: () => void }) {
+  const picked = useStore((state) => state.picked);
+  const pickTask = (taskId: string) => pick(nodeId.task(taskId));
+  const panel = (name: Panel, what: ReactNode) => <div key={name} id={`panel-${name}`} className="panel" hidden={open !== name}>{what}</div>;
   return (
-    <div className="main-tab" id={`panel-${name}`} hidden={open !== name} {...(twoSided && { role: "tabpanel", "aria-labelledby": `tab-${name}` })}>
-      {children}
+    <div className="panels">
+      {panel("overview", <Overview onSetup={onSetup} />)}
+      {panel("tree", <AgentTree selected={picked} onSelect={pick} />)}
+      {panel("list", <TaskTable selected={picked} onSelect={pick} />)}
+      {panel("tasks", <TaskList onPick={pickTask} />)}
+      {panel("activity", <Activity visible={open === "activity"} onPick={pickTask} />)}
+      {panel("runs", <Runs />)}
+      {panel("files", <Changes visible={open === "files"} />)}
+      {panel("notes", <SharedNotes />)}
+      {panel("memory", <MemoryPanel />)}
+      {panel("usage", open === "usage" && <ProjectUsage />)}
     </div>
   );
 }
 
-function SideSwitch({ view }: { view: keyof ViewSides }) {
-  const side = useStore((state) => state.sides[view]);
-  return (
-    <div className="segmented" role="tablist" aria-label={viewName(view)}>
-      {SIDES[view].map(([name, label]) => (
-        <button key={name} type="button" role="tab" id={`tab-${name}`} aria-selected={side === name} aria-controls={`panel-${name}`} onClick={() => openView(view, { [view]: name })}>{t(label)}</button>
-      ))}
-    </div>
-  );
-}
-
-/** The open page. Nearly all of them stay mounted, so the tree keeps its zoom and position, Activity
- * keeps following new lines, and notes being written in Memory are not lost. */
-function MainPanel({ view, panel, onSetup }: { view: ProjectView; panel: Panel; onSetup: () => void }) {
-  const picked = useStore((state) => state.picked);
-  const showTask = (taskId: string) => pick(nodeId.task(taskId));
-  return (
-    <section className="main-panel" aria-label={viewName(view)}>
-      <header className="view-head">
-        <h2>{viewName(view)}</h2>
-        <p className="hint">{viewAbout(view)}</p>
-        {isTwoSided(view) && <SideSwitch view={view} />}
-      </header>
-      <PanelBox name="overview" open={panel}><Overview onSetup={onSetup} /></PanelBox>
-      <PanelBox name="tree" open={panel}><AgentTree selected={picked} onSelect={pick} /></PanelBox>
-      <PanelBox name="list" open={panel}><ListView selected={picked} onSelect={pick} /></PanelBox>
-      <PanelBox name="progress" open={panel}><ProgressPanel onSelectTask={showTask} /></PanelBox>
-      <PanelBox name="activity" open={panel}><Activity visible={panel === "activity"} onSelectTask={showTask} /></PanelBox>
-      <PanelBox name="runs" open={panel}><Runs onOpen={() => openView("workflow")} /></PanelBox>
-      <PanelBox name="git" open={panel}><GitPanel visible={panel === "git"} /></PanelBox>
-      <PanelBox name="notes" open={panel}><SharedNotes /></PanelBox>
-      <PanelBox name="memory" open={panel}><MemoryPanel /></PanelBox>
-      <PanelBox name="usage" open={panel}>{panel === "usage" && <ProjectUsage />}</PanelBox>
-    </section>
-  );
-}
-
-/** What is picked, beside the page. The X, Escape and a click on the tree's empty space close it. */
-function Details() {
-  const picked = useStore((state) => state.picked);
-  useEffect(() => {
-    if (picked === null) return;
-    const close = (event: KeyboardEvent) => {
-      // Whatever lies above the page closes first.
-      if (event.key === "Escape" && !document.querySelector("dialog[open], .popover-panel, #floating-chat, [aria-expanded=true][aria-haspopup]")) pick(null);
-    };
-    // Before the listeners of those, which would have closed them by the time this one looks.
-    document.addEventListener("keydown", close, true);
-    return () => document.removeEventListener("keydown", close, true);
-  }, [picked]);
-  if (picked === null) return null;
-  return (
-    <aside className="details" id="panel-details" aria-label={t("inspector.label")}>
-      <Inspector key={picked} selected={picked} onClose={() => pick(null)} />
-    </aside>
-  );
-}
-
-export function WorkspacePage() {
-  const inProject = useStore((state) => state.inProject);
-  const project = useStore((state) => state.project);
+export function WorkspacePage({ project, asking, onAsk }: { project: string; asking: SetupRequest | null; onAsk: (request: SetupRequest | null) => void }) {
   const projects = useStore((state) => state.overview?.projects ?? NONE);
   const neverRan = useStore((state) => state.runsRead && state.runs.length === 0 && state.detail === null);
   const view = useStore((state) => state.view);
-  const sides = useStore((state) => state.sides);
-  const picked = useStore((state) => state.picked);
+  const sides = useSides();
+  const chatOpen = useStore((state) => state.chatOpen);
   const draft = useStore((state) => state.draft);
-  const [asking, setAsking] = useState<SetupRequest | null>(null);
   const alone = ALONE.includes(view);
+  useSharing();
   // A task handed over from elsewhere needs the box it goes into.
   useEffect(() => {
     if (draft !== null && alone) openView("workflow");
   }, [draft, alone]);
 
-  if (!inProject || !project) return <Home />;
-  const setup = async () => {
-    const info = await attempt(() => api.projectSetup(project));
-    if (info) setAsking({ project, info, toAccounts: () => go("accounts") });
-  };
   // Before the first run there is nothing to watch: the box for the task takes the middle.
   const first = neverRan && view === "workflow";
+  const ready = useStore((state) => !state.overview?.engineProblem);
   return (
-    <div className="workspace" data-first={first || undefined} data-details={picked !== null || undefined}>
-      <TopBar project={project} onSetup={() => void setup()} />
-      {!alone && (
-        <div className="run-head">
-          <RunHead />
-          <GoStrip onOpen={() => openView("tasks")} />
-        </div>
-      )}
-      {first && <FirstQuestion name={projectName(projects, project)} />}
-      <MainPanel view={view} panel={panelOf(view, sides)} onSetup={() => void setup()} />
-      <Details />
-      <CommandBar hidden={alone} onAsk={setAsking} />
-      {first && <FirstHelp />}
-      {asking && <SetupDialog request={asking} onClose={() => setAsking(null)} />}
-    </div>
+    <Page fill title={first ? projectName(projects, project) : viewName(view)} {...(alone && { lead: viewAbout(view) })}
+      actions={<>
+        {isTwoSided(view) && !first && <SideSwitch view={view} />}
+        <PullButton />
+        <Button id="ask-ai" short icon={MessageCircleQuestionMark} aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>{t("chatpage.ask")}</Button>
+      </>}>
+      <div className="project" data-first={first ? "" : undefined}>
+        {!alone && !first && <RunCard />}
+        {first && <NotReady />}
+        {first ? <FirstQuestion name={projectName(projects, project)} /> : <Panels open={isTwoSided(view) ? sides[view] : view} onSetup={() => void askSetup(project, onAsk)} />}
+        <TaskBox hidden={alone} large={first} onAsk={onAsk} />
+        {first && ready && <FirstHelp />}
+      </div>
+      {asking && <SetupDialog request={asking} onClose={() => onAsk(null)} />}
+    </Page>
   );
+}
+
+/** Opens the project's setup, to be changed and saved. */
+export async function askSetup(project: string, onAsk: (request: SetupRequest) => void): Promise<void> {
+  const info = await attempt(() => api.projectSetup(project));
+  if (info) onAsk({ project, info, toAccounts: () => go("accounts") });
 }

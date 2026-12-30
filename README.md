@@ -12,9 +12,18 @@ coordinates the official AI CLIs you are already signed in to: Claude Code, Code
   <img src="docs/pictures/workspace-light.png" alt="A project in AI Workspace: its menu on the left, the run as a tree of teams, agents and tasks, and the details of one task on the right" width="860">
 </picture>
 
+When something goes wrong, the project's overview says what, why and what to do about it:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/overview-dark.png">
+  <img src="docs/pictures/overview-light.png" alt="The Overview page: a task the reviewer did not accept, with the reason and a Try again button, how far the work is, and the latest runs" width="860">
+</picture>
+
+What the AI CLIs on this computer used, by day, model and folder:
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/tokens-dark.png">
-  <img src="docs/pictures/tokens-light.png" alt="The Usage page: the limits of three accounts, and a column for each day of a month, coloured by CLI" width="860">
+  <img src="docs/pictures/tokens-light.png" alt="The Usage page: the limits of two accounts, four figures, and a column for each day of a month, coloured by CLI" width="860">
 </picture>
 
 ## Start in three steps
@@ -25,7 +34,7 @@ coordinates the official AI CLIs you are already signed in to: Claude Code, Code
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/start-dark.png">
-  <img src="docs/pictures/start-light.png" alt="The first screen: three numbered steps, the first one done and the second one next" width="860">
+  <img src="docs/pictures/start-light.png" alt="The first screen: a statue with a hard hat beside three numbered steps, the first one next" width="860">
 </picture>
 
 AI Workspace is an Extension of [NOAH](https://github.com/thanakorn-official/NOAH), which installs it,
@@ -35,16 +44,17 @@ keeps it up to date and connects your AI providers. It also works on its own.
 
 - **Projects:**
   - type a request and watch the run as a live tree: Orchestrator → team → agent → task,
-    or as a list. **Go**, one line under the run, says whether it is planning, doing or checking,
+    or as a list. The line under the run's name says whether it is planning, doing or checking,
     what is done, what is being worked on and what comes next;
   - the first run asks, in three short steps that are filled in already, what the project is and when it is
     finished, which account manages the work and which ones help, and which parts may change. It can ask
     once or before every run, and keep going until the managing account finds nothing missing;
-  - who plans, which teams work and whether agents may run commands wait behind **Options**;
+  - who plans, which teams work and whether agents may run commands wait behind **Options**. What is not as
+    usual stands under the box, with an X that makes it so again;
   - click any box and its details open beside the tree: what has to be done, which points a reviewer has let
     through, the result, live text, files and history;
-  - **Overview** lists what went wrong, what to do about it and the button that does it. The bell shows the
-    same list from any page of the project;
+  - **Overview** lists what went wrong, what to do about it and the button that does it. The project's menu
+    counts them on every page;
   - Ctrl+K goes to any page, task, run, project or agent by a few letters of its name;
   - pause, pause now, resume, stop, retry failed tasks, and undo the whole run;
   - **Files and Git:** a folder can hold several projects, each with a Git of its own. See what each one
@@ -55,12 +65,14 @@ keeps it up to date and connects your AI providers. It also works on its own.
   PC, uncommitted files included, and can be undone.
   [Cast](https://github.com/thanakorn-official/Cast) 0.11 or newer connects the PCs, directly and
   encrypted, and is where you choose what each one may do.
-- **Ask:** ask one CLI about the project without starting a run, and hand a suggested task to the
-  command bar. Questions about anything else belong in
+- **Ask:** ask one CLI about the project without starting a run, beside any page of it, and use a suggested
+  task as the next one. Questions about anything else belong in
   [Chat](https://github.com/thanakorn-official/Chat), one click away.
-- **Agents:**
-  - the agents in each group: instructions, CLI, model, effort, tools and allowed paths;
-  - a **Workflows** tab for drawing your own run as steps, with review steps and decisions.
+- **AI team:**
+  - **Agents:** the instructions, CLI, model, effort, tools and allowed paths of each, for one or for many at
+    once;
+  - **Teams:** which agents work together, on levels you name;
+  - **Workflows:** draw your own run as steps, with review steps and decisions.
 - **AI accounts:** whether each CLI is installed and signed in, its accounts, how much of its limits is
   used, its models, and which CLI takes over when one cannot be used.
 - **Usage:** how much of each account's limits is used, and how many tokens the AI CLIs on this computer
@@ -69,10 +81,13 @@ keeps it up to date and connects your AI providers. It also works on its own.
   and Copilot CLI keep, only on this computer, and takes numbers, model names and folders from them.
   Tasks and answers in this app say what they used too.
 - **Settings:**
-  - theme (auto, light, dark) and language (English, Thai);
+  - the look (as Windows, light, dark) and the language (English, Thai);
   - updates: on their own, or when you say so;
-  - Data: backups, restore, JSON export and the NOAH 1 import;
-  - About: the licence, and the software of others inside.
+  - your data: backups, restore, JSON export and the NOAH 1 import;
+  - the licence, and the software of others inside.
+
+The window works from 400 px wide up to a large screen, with the keyboard alone, at 200% zoom, in the contrast
+themes of Windows and with its animations turned off.
 
 ## How your project stays safe
 

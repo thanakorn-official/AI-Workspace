@@ -1,0 +1,117 @@
+/* What any page of AI Workspace may use. The components, the measures and the colours come from @noah/ui. */
+:root {
+  --mono: "JetBrains Mono Variable", "Cascadia Code", Consolas, "Leelawadee UI", monospace;
+  /* How a task stands, as a filled shape. Words have --good, --warn and --danger. */
+  --done: light-dark(#28804f, #5cc08a);
+  --halted: light-dark(#b87514, #d9a04a);
+  --wrong: light-dark(#c0402f, #ec7a6c);
+}
+body { height: 100dvh; overflow: hidden; }
+#root, .app { height: 100%; }
+
+/* ---- The open project over its pages in the menu: the way out of it, and to another one */
+.ui-nav-head > .ui-button { width: 100%; min-width: 0; padding-inline: var(--s-3); justify-content: flex-start; gap: var(--s-3); }
+.ui-nav-head > .ui-button > svg { flex: none; }
+.ui-nav-head > .ui-button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#project-switch { min-height: var(--h-large); font-weight: 600; }
+#project-switch > span { flex: 1; text-align: left; }
+#project-switch > svg:first-child { color: var(--accent); }
+@media (min-width: 641px) and (max-width: 980px) {
+  .ui-nav-head { justify-items: center; }
+  .ui-nav-head > .ui-button { width: 44px; min-height: 40px; padding: 0; justify-content: center; }
+  .ui-nav-head > .ui-button > :is(span, svg ~ svg) { display: none; }
+}
+@media (max-width: 640px) {
+  .ui-top > .ui-nav-head { grid-template-columns: auto minmax(0, 1fr); gap: var(--s-1); margin-left: calc(var(--s-2) * -1); }
+  #all-projects { width: 40px; padding: 0; justify-content: center; }
+  #all-projects > span { display: none; }
+  #project-switch { width: auto; max-width: 100%; justify-self: start; min-height: 40px; border-color: transparent; background: none; }
+  #back-to-project { grid-column: 1 / -1; width: auto; max-width: 100%; justify-self: start; margin-left: var(--s-2); }
+}
+
+/* ---- Order */
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--s-6); min-width: 0; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.toolbar > p { flex: 1 1 260px; font-size: var(--t-sm); color: var(--ink-2); text-wrap: pretty; }
+.toolbar > .ui-find { flex: 1 1 140px; max-width: 420px; min-height: var(--h-control); border-color: var(--line-2); }
+.toolbar > .ui-choice { flex: none; margin-right: var(--s-2); }
+.toolbar > .ui-field { flex: 0 1 auto; max-width: 150px; }
+@container page (max-width: 620px) {
+  .toolbar > .ui-find { flex-basis: 100%; max-width: none; }
+  .toolbar > .ui-field { flex: 1 1 100px; min-width: 0; max-width: 240px; }
+}
+.wide { overflow-x: auto; border-radius: 6px; }
+.gap { flex: 1; }
+/* How the numbers were counted, for those who ask. */
+.fine { display: grid; gap: var(--s-1); padding-top: var(--s-4); border-top: 1px solid var(--line); }
+.fine > * { max-width: 92ch; }
+
+/* ---- Words */
+.nothing { font-size: var(--t-sm); color: var(--ink-2); text-wrap: pretty; overflow-wrap: anywhere; }
+.hint { font-size: var(--t-sm); font-weight: 400; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.path { overflow-wrap: anywhere; user-select: text; }
+.with-logo { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; }
+.link { min-height: var(--h-small); padding: 0; border: 0; border-radius: 5px; background: none; color: var(--accent); font-size: var(--t-sm); font-weight: 500; text-align: left; cursor: pointer; }
+.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* In a line of words it is as high as they are, with a little more to hit. */
+:is(.ui-hint, .ui-item) .link { min-height: 0; padding-block: 3px; margin-block: -3px; }
+.ui-item .link { font-size: inherit; }
+/* As it was written, and to be copied. */
+.prose { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.prose[data-cut] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow: hidden; }
+.code { margin: 0; padding: var(--s-3); max-height: 340px; overflow: auto; border-radius: var(--r-control); background: var(--sunken); font: var(--t-xs)/1.6 var(--mono); font-variant-ligatures: none; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.code > span { display: block; margin-inline: calc(var(--s-3) * -1); padding-inline: var(--s-3); }
+.code > [data-sign="add"] { background: var(--good-soft); color: var(--good); }
+.code > [data-sign="remove"] { background: var(--danger-soft); color: var(--danger); }
+.code > [data-sign="place"] { color: var(--accent); }
+
+/* Names and what they are */
+.facts { display: grid; grid-template-columns: fit-content(44%) minmax(0, 1fr); gap: var(--s-2) var(--s-4); font-size: var(--t-sm); }
+.facts > div { display: contents; }
+.facts dt { color: var(--ink-2); }
+.facts dd { font-weight: 500; overflow-wrap: anywhere; user-select: text; }
+.ui-item > .facts, .ui-item > details { flex-basis: 100%; }
+
+/* Rows that lead somewhere */
+.rows { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-card); }
+.rows > li + li { border-top: 1px solid var(--line); }
+.rows > li > button { width: 100%; min-height: 54px; padding: var(--s-2) var(--s-4); display: flex; align-items: center; gap: var(--s-1) var(--s-3); border: 0; border-radius: var(--r-control); background: none; text-align: left; cursor: pointer; transition: background var(--quick); }
+.rows > li > button:hover { background: var(--hover); }
+.rows > li > button:focus-visible { outline-offset: -2px; }
+.rows > li > button > span:first-child { flex: 1 1 0; min-width: 0; font-weight: 500; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rows > li > button[aria-current] { background: var(--hover); }
+.rows > li > button[aria-current] > span:first-child { font-weight: 600; }
+.rows small { display: block; font-size: var(--t-sm); font-weight: 400; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
+.rows time { flex: none; font-size: var(--t-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+/* Several to tick, each a row that can be pressed all along */
+.picks { display: grid; grid-template-columns: minmax(0, 1fr); }
+.picks > legend { margin-bottom: 2px; padding: 0; font-size: var(--t-sm); font-weight: 500; }
+.picks > .ui-check { margin-inline: calc(var(--s-2) * -1); padding: var(--s-1) var(--s-2); gap: var(--s-3); border-radius: var(--r-control); }
+.picks > .ui-check:hover { background: var(--hover); }
+.picks > .ui-check > span { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--s-2); line-height: 1.45; overflow-wrap: anywhere; }
+.picks small { margin-left: auto; font-size: var(--t-sm); color: var(--ink-2); }
+.picks > .ui-hint { margin-top: var(--s-1); }
+
+/* What a button opens to choose how something is done */
+.run-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); width: min(320px, calc(100vw - 56px)); }
+.icons { display: grid; grid-template-columns: repeat(8, 36px); gap: 2px; max-height: 300px; }
+.icons button { height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-control); background: none; color: var(--ink-2); cursor: pointer; }
+.icons button:hover { background: var(--hover); color: var(--ink); }
+.icons button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+@media (max-width: 400px) { .icons { grid-template-columns: repeat(6, 36px); } }
+
+/* ---- One colour for each CLI, the same on every page, in an order that keeps neighbours apart for every eye */
+.app { --codex: light-dark(#257de0, #338ced); --claude: light-dark(#f47230, #e76624); --antigravity: light-dark(#00b894, #00a888); --gemini: light-dark(#f2a600, #d28e05); --copilot: light-dark(#ee7fac, #e24d8b); }
+[data-cli="codex"] { --cli: var(--codex); }
+[data-cli="claude"] { --cli: var(--claude); }
+[data-cli="antigravity"] { --cli: var(--antigravity); }
+[data-cli="gemini"] { --cli: var(--gemini); }
+[data-cli="copilot"] { --cli: var(--copilot); }
+
+@media (forced-colors: active) {
+  .code, .rows { border: 1px solid CanvasText; }
+  :is(.rows, .picks) button, .link { --button-edge: 0; }
+  .code > [data-sign="add"], .code > [data-sign="remove"] { forced-color-adjust: none; background: Canvas; color: CanvasText; }
+  .code > [data-sign="remove"] { text-decoration: line-through; }
+}

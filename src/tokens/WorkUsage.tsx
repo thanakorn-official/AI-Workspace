@@ -1,13 +1,14 @@
 /** Which work in this program used the tokens: by project, run, agent or task. */
+import { Button, Choice } from "@noah/ui";
 import { useEffect, useMemo, useState } from "react";
 import { api, errorText } from "../api";
 import type { WorkUse } from "../bindings/WorkUse";
 import { t } from "../i18n";
-import { openProject, openView, selectRun, useStore, NONE } from "../state/store";
+import { NONE, openProject, openView, selectRun, useStore } from "../state/store";
 import { formatTime } from "../ui/common";
-import { projectName } from "../workspace/Home";
+import { projectName } from "../workspace/names";
 import { runTitle } from "../workspace/run-title";
-import { short } from "./TokenNote";
+import { Bars } from "./Bars";
 import { PERIODS, type Period } from "./tokens-model";
 import { CHAT, shares, WAYS, type Share, type Way } from "./work-model";
 
@@ -37,8 +38,8 @@ export function useWork(period: Period): { rows: WorkUse[] | null; error: string
   return { rows, error };
 }
 
-/** What a row is called, what stands under the name, and where a click leads. */
-/** `alone`: the list is about one project, so its name goes without saying. */
+/** What a row is called, what stands under the name, and where a click leads.
+ *  `alone`: the list is about one project, so its name goes without saying. */
 function useNaming(alone: boolean): (share: Share, way: Way) => { name: string; under: string; open?: () => void } {
   const projects = useStore((state) => state.overview?.projects ?? NONE);
   const agents = useStore((state) => state.agents);
@@ -47,14 +48,14 @@ function useNaming(alone: boolean): (share: Share, way: Way) => { name: string; 
     const folder = projectName(projects, row.projectPath);
     if (way === "project") {
       const known = projects.find((project) => project.path.toLowerCase() === key);
-      return { name: folder, under: row.projectPath, ...(known && { open: () => void openProject(known.path) }) };
+      return { name: folder, under: row.projectPath, ...(known && { open: () => openProject(known.path) }) };
     }
-    if (key === CHAT || row.sessionId === null) return { name: t("nav.chat"), under: "" };
+    if (key === CHAT || row.sessionId === null) return { name: t("chatpage.ask"), under: "" };
     if (way === "agent") return { name: agents.find((agent) => agent.id === key)?.name ?? (key === "" || key === "orchestrator" ? t("tree.orchestrator") : key), under: "" };
     const id = row.sessionId;
     const { title } = runTitle(row.requirement);
     const open = runs.some((run) => run.id === id) ? { open: () => { void selectRun(id); openView("workflow"); } } : {};
-    return way === "run" ? { name: title, under: alone ? formatTime(row.startedAt) : `${folder} ${formatTime(row.startedAt)}`, ...open } : { name: row.taskTitle ?? t("progress.planTitle"), under: title, ...open };
+    return way === "run" ? { name: title, under: alone ? formatTime(row.startedAt) : `${folder}, ${formatTime(row.startedAt)}`, ...open } : { name: row.taskTitle ?? t("progress.planTitle"), under: title, ...open };
   };
 }
 
@@ -63,33 +64,11 @@ export function WorkUsage({ rows, ways = WAYS }: { rows: readonly WorkUse[]; way
   const [whole, setWhole] = useState(false);
   const list = useMemo(() => shares(rows, way), [rows, way]);
   const naming = useNaming(!ways.includes("project"));
-  const most = list[0]?.used ?? 1;
   return (
     <div className="work-usage">
-      <div className="segmented" role="group" aria-label={t("work.by")}>
-        {ways.map((item) => <button key={item} type="button" data-way={item} aria-pressed={item === way} onClick={() => { setWay(item); setWhole(false); }}>{t(`work.${item}`)}</button>)}
-      </div>
-      <table>
-        <thead className="visually-hidden"><tr><th>{t(`work.${way}`)}</th><th>{t("tokens.used")}</th><th>{t("work.share")}</th></tr></thead>
-        <tbody>
-          {(whole ? list : list.slice(0, FIRST)).map((share) => {
-            const { name, under, open } = naming(share, way);
-            const percent = share.share * 100;
-            return (
-              <tr key={share.key}>
-                <th scope="row">
-                  {open ? <button type="button" className="link" onClick={open}>{name}</button> : <span>{name}</span>}
-                  {under !== "" && <small title={under}>{under}</small>}
-                  <i aria-hidden="true"><b style={{ width: `${(share.used / most) * 100}%` }} /></i>
-                </th>
-                <td><strong>{short(share.used)}</strong></td>
-                <td>{percent < 1 ? "<1" : Math.round(percent)}%</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      {list.length > FIRST && !whole && <button type="button" onClick={() => setWhole(true)}>{t("work.all", { count: list.length })}</button>}
+      <Choice bare label={t("work.by")} value={way} options={ways.map((item) => [item, t(`work.${item}`)] as const)} onPick={(next) => { setWay(next); setWhole(false); }} />
+      <Bars name={t(`work.${way}`)} rows={(whole ? list : list.slice(0, FIRST)).map((share) => ({ key: share.key, used: share.used, share: share.share, ...naming(share, way) }))} most={list[0]?.used ?? 1} />
+      {list.length > FIRST && !whole && <Button kind="quiet" flush onClick={() => setWhole(true)}>{t("work.all", { count: list.length })}</Button>}
     </div>
   );
 }

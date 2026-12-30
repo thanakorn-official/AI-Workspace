@@ -1,8 +1,8 @@
-// NOAH's end-to-end test: the built app, driven through its window, with a fake Claude Code.
+// The end-to-end test of AI Workspace: the built program, driven through its window, with a fake Claude Code.
 //
-// Everything happens in a temporary folder: NOAH's data (NOAH_DATA_DIR), the window's storage, a
+// Everything happens in a temporary folder: the program's data (NOAH_DATA_DIR), the window's storage, a
 // home folder for the CLIs whose Claude Code is the fake CLI (NOAH_CLI_HOME), and a small Git
-// project. No real CLI runs, no quota is used, and the user's own NOAH data is checked to be
+// project. No real CLI runs, no quota is used, and the user's own data is checked to be
 // untouched at the end.
 //
 // Run: pnpm tauri build --no-bundle, then pnpm e2e (the fake CLI is built by the script).
@@ -13,7 +13,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { built, EXE } from "./built.mjs";
-import { connect, openPage, openTab } from "./cdp.mjs";
+import { $, $$, connect, openPage, openPanel, pickItem, READY, toasts, told, YES } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const APP = process.env.NOAH_E2E_APP ?? built("release", `noah${EXE}`);
@@ -166,7 +166,7 @@ const realBefore = realData ? ["noah.sqlite", "noah.sqlite-wal"].map((name) => f
 
 console.log("building the fake CLI…");
 execFileSync("cargo", ["build", "-q", "--manifest-path", join(ROOT, "src-tauri", "Cargo.toml"), "-p", "noah-providers", "--bin", "noah-fake-cli"], { stdio: "inherit" });
-if (!existsSync(APP)) throw new Error(`Build NOAH first (pnpm tauri build --no-bundle): ${APP} is missing`);
+if (!existsSync(APP)) throw new Error(`Build AI Workspace first (pnpm tauri build --no-bundle): ${APP} is missing`);
 
 const temp = mkdtempSync(join(tmpdir(), "noah-e2e-"));
 const home = join(temp, "home");
@@ -211,7 +211,17 @@ const env = {
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
 };
 
+// ----- the window
+
 let app = null;
+let page = null;
+
+/** Draws the page anew, as the next start would. */
+async function reload() {
+  await page.ev(`window.beforeReload = true; location.reload(); 1`);
+  if (!(await page.waitFor(`!window.beforeReload && ${READY}`, 30_000))) throw new Error("the window does not come back after a reload");
+}
+
 async function launch() {
   app = spawn(APP, [], { env, stdio: "ignore" });
   for (let waited = 0; waited < 60_000; waited += 250) {
@@ -224,28 +234,24 @@ async function launch() {
     }
     await new Promise((r) => setTimeout(r, 250));
   }
-  const page = await connect(PORT);
-  await page.send("Emulation.setDeviceMetricsOverride", { width: 1500, height: 940, deviceScaleFactor: 1, mobile: false });
-  must("window opened", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000));
+  page = await connect(PORT);
+  await page.size(1500, 940);
+  must("window opened", await page.waitFor(READY, 30_000));
   if (await page.ev(`localStorage.getItem("noah.language") !== "en"`)) {
     // The checks read English labels; the first start would otherwise follow the system language.
-    await page.ev(`localStorage.setItem("noah.language", "en"); localStorage.setItem("noah.theme", "light"); location.reload(); 1`);
-    await page.sleep(500);
-    must("window reloaded in English", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000));
+    await page.ev(`localStorage.setItem("noah.language", "en"); localStorage.setItem("noah.theme", "light"); 1`);
+    await reload();
   }
-  // NOAH ships no team. Runs work with the teams the user picks, so one team holds every agent.
+  // No team ships with AI Workspace. Runs work with the teams the user picks, so one team holds every agent.
   if (!(await page.invoke("list_teams", {})).some((team) => team.id === "e2e-crew")) {
     const agents = await page.invoke("list_agents", {});
     await page.invoke("save_team", { team: { id: "e2e-crew", name: "E2E crew", description: "Every agent, for the tests.", icon: "users", enabled: true, levels: [{ name: "All agents", agentIds: agents.map((agent) => agent.id) }], builtIn: false } });
-    await page.ev(`location.reload(); 1`);
-    await page.sleep(500);
-    must("window reloaded with the team", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000));
+    await reload();
   }
-  return page;
 }
 function close() {
   if (!app) return;
-  // Stops only the NOAH started here, with its WebView2 children.
+  // Stops only the window started here, with its WebView2 children.
   if (process.platform === "win32") execFileSync("taskkill", ["/PID", String(app.pid), "/T", "/F"], { stdio: "ignore" });
   else app.kill();
   app = null;
@@ -253,1004 +259,956 @@ function close() {
 
 const shots = join(temp, "shots");
 mkdirSync(shots);
+const shot = async (name) => writeFileSync(join(shots, `${name}.png`), await page.screenshot());
 const fileText = (name) => (existsSync(join(project, name)) ? readFileSync(join(project, name), "utf8") : null);
+const quote = (value) => JSON.stringify(value);
+const there = (selector) => `!!${$(selector)}`;
 
+const projectRow = (name) => `${$$(".projects > li")}.find((item) => item.dataset.id.endsWith(${quote(name)}))`;
 /** Home lists the projects; opens lemon-stand from there. */
-async function openProjectFromHome(page) {
-  must("Home lists the project", await page.waitFor(`[...document.querySelectorAll(".project-card")].some((c) => c.textContent.includes("lemon-stand"))`));
-  await page.click(`[...document.querySelectorAll(".project-card")].find((c) => c.textContent.includes("lemon-stand"))`);
-  must("project opened", await page.waitFor(`document.querySelector(".project-bar h1")?.textContent === "lemon-stand"`));
+async function openProject() {
+  must("Home lists the project", await page.waitFor(`!!${projectRow("lemon-stand")}`));
+  await page.click(`${projectRow("lemon-stand")}.querySelector(".project-open")`);
+  must("project opened", await page.waitFor(`${$("#project-switch span")}?.textContent === "lemon-stand"`));
+}
+async function goHome() {
+  if (await page.ev(there("#all-projects"))) await page.click($("#all-projects"));
+  else await openPage(page, "workspace");
+  must("the list of projects is shown", await page.waitFor(there(".projects")));
+}
+/** From a page outside the project that is still open. */
+async function backToProject() {
+  await page.click($("#back-to-project"));
+  must("back in the project", await page.waitFor(there("#project-switch")));
+}
+async function inLanguage(language) {
+  await page.ev(`localStorage.setItem("noah.language", ${quote(language)}); 1`);
+  await reload();
+  await openProject();
 }
 
-/** Opens the steps of a finished task in Progress, once the run has been read. */
-async function openSteps(page, task) {
-  const toggle = `document.querySelector('#panel-progress [data-task="${task}"] .steps-toggle')`;
-  await openTab(page, "progress");
-  must(`the steps of ${task} can be opened`, await page.waitFor(`!!${toggle}`));
-  await page.click(toggle);
+const TASKS = '#panel-tree .node[data-kind="task"]';
+const inTree = (title) => `${$$(TASKS)}.find((node) => node.querySelector(".node-title").textContent === ${quote(title)}).querySelector(".node-main")`;
+const theSide = (selector) => $(`.ui-side ${selector}`);
+const sideIs = (title) => page.waitFor(`${theSide("h2")}?.textContent === ${quote(title)}`);
+
+/** Opens the steps of a finished task among the tasks, once the run has been read. */
+async function openSteps(task) {
+  const steps = `${$$(`#panel-tasks [data-task="${task}"] summary`)}.at(-1)`;
+  await openPanel(page, "tasks");
+  must(`the steps of ${task} can be opened`, await page.waitFor(`!!${steps}`));
+  await page.click(steps);
 }
 
-/** The questions before the first run: filled in already, asked once. */
-async function answerSetup(page) {
-  must("the first run asks about the project", await page.waitFor(`!!document.querySelector("dialog[open] .setup-form")`));
-  check("the setup starts with the signed-in account, asking once, going on until done", await page.waitFor(`document.querySelector("#setup-manager").value === "claude_code/default" && document.querySelector("#setup-once").checked && document.querySelector("#setup-until-done").checked && document.querySelectorAll(".setup-helpers input:checked").length === 1`, 20_000));
-  await page.type(`document.querySelector("#setup-about")`, "A site for a lemonade stand.");
-  const step = () => page.ev(`document.querySelector(".setup-steps [aria-selected=true]").id + ":" + [...document.querySelectorAll(".setup-form section:not([hidden])")].map((pane) => pane.id).join()`);
-  const seen = [await step()];
-  writeFileSync(join(shots, "0-setup.png"), await page.screenshot());
-  await page.click(`document.querySelector("#setup-next")`);
-  seen.push(await step());
-  await page.click(`document.querySelector("#setup-next")`);
-  seen.push(await step());
-  check("the setup asks one thing at a time: what, who, how far", seen.join(" ") === "setup-step-goal:setup-pane-goal setup-step-who:setup-pane-who setup-step-scope:setup-pane-scope" && !(await page.ev(`!!document.querySelector("#setup-next")`)), seen.join(" "));
-  await page.type(`document.querySelector("#setup-keep-out")`, "private/**");
-  await page.click(`document.querySelector("#setup-save")`);
+/** What each task says for itself on the page with all of them. */
+const readTasks = async () => JSON.parse(await page.ev(`JSON.stringify(Object.fromEntries(${$$("#panel-tasks .task[data-task]")}.map((row) => [row.dataset.task, { phase: row.dataset.phase, kind: row.querySelector(".task-reason")?.dataset.kind ?? null, text: (row.querySelector(".task-reason") ?? row.querySelector(".task-says"))?.textContent ?? "", attempts: row.querySelectorAll(".attempts li").length }])))`));
+
+/** The options of the next run, open while `work` is done. */
+async function withOptions(work) {
+  await page.click($("#run-options"));
+  must("the options open", await page.waitFor(there(".run-options")));
+  await work();
+  await page.key("Escape");
+  must("Escape closes the options", await page.waitFor(`!${there(".run-options")}`));
+}
+/** What is not as usual stands under the box. Its X makes it so again. */
+const unusual = (words) => `${$$(".unusual li")}.find((line) => line.textContent.includes(${quote(words)}))`;
+
+/** The questions before the first run: filled in already, asked once, one thing at a time. */
+async function answerSetup() {
+  must("the first run asks about the project", await page.waitFor(there("dialog[open] #setup-form")));
+  const at = () => page.ev(`${$("dialog[open] .setup-steps [aria-current=step]")}.id + ":" + ${$$("#setup-form [name]:not([type=checkbox])")}.map((field) => field.name).join()`);
+  const seen = [await at()];
+  check("the setup goes on until the work is done", await page.ev(`${$("#setup-form .ui-switch input")}.checked`));
+  await page.type($("#setup-form [name=about]"), "A site for a lemonade stand.");
+  await shot("0-setup");
+  await page.click($("#setup-next"));
+  seen.push(await at());
+  check("the setup starts with the signed-in account", await page.waitFor(`${$("#setup-form [name=manager]")}.value === "claude_code/default" && ${$$("#setup-helpers input:checked")}.length === 1`, 20_000));
+  await page.click($("#setup-next"));
+  seen.push(await at());
+  check("the setup asks one thing at a time: what, who, how far", seen.join(" ") === "setup-step-goal:about,done-when setup-step-who:manager,model setup-step-scope:keep-out" && !(await page.ev(there("#setup-next"))), seen.join(" "));
+  check("the setup is asked once", await page.ev(`${$("#setup-form .ui-switch input")}.checked`));
+  await page.type($("#setup-form [name=keep-out]"), "private/**");
+  await page.click($("#setup-save"));
 }
 
-/** Starts a run from the command bar and waits until the window shows it. */
-async function start(page, requirement) {
+/** Starts a run from the box under the page and waits until the window shows it. */
+async function start(requirement) {
   const before = (await page.invoke("list_runs", { project })).length;
-  await page.type(`document.querySelector("#requirement")`, requirement);
-  if (await page.ev(`!!document.querySelector(".team-picker[data-empty]")`)) {
-    check("a run cannot start before a team is chosen", await page.ev(`document.querySelector(".command-bar button[type=submit]").disabled && document.querySelector(".command-options .hint").textContent.includes("Choose at least one team")`));
-    await page.click(`document.querySelector(".team-picker-button")`);
-    // Every team there is, so the Orchestrator may name any of them.
-    await page.ev(`document.querySelectorAll(".team-picker-list [role=option]").forEach((option) => option.click()); 1`);
-    await page.click(`document.querySelector(".team-picker-button")`);
-    check("the chosen team shows on the picker", await page.waitFor(`!document.querySelector(".team-picker[data-empty]") && document.querySelector(".team-picker-label").textContent.length > 0`));
-  }
-  await page.click(`document.querySelector(".command-bar button[type=submit]")`);
-  if ((await page.invoke("project_setup", { project })).setup === null) await answerSetup(page);
-  must(`run started: ${requirement}`, await page.waitFor(`window.__TAURI_INTERNALS__.invoke("list_runs", { project: ${JSON.stringify(project)} }).then((runs) => runs.length === ${before + 1})`, 20_000));
-  must("window follows the new run", await page.waitFor(`!!document.querySelector(".run-bar")?.textContent.includes(${JSON.stringify(requirement)})`));
+  await page.type($("#requirement"), requirement);
+  await page.click($("#run-start"));
+  if ((await page.invoke("project_setup", { project })).setup === null) await answerSetup();
+  must(`run started: ${requirement}`, await page.waitFor(`window.__TAURI_INTERNALS__.invoke("list_runs", { project: ${quote(project)} }).then((runs) => runs.length === ${before + 1})`, 20_000));
+  must("window follows the new run", await page.waitFor(`${$("#run h2")}?.title === ${quote(requirement)}`));
 }
 
-/** Follows the open run in the window until it reaches `end`; returns every distinct tree state seen. */
-async function follow(page, end, ms = 60_000) {
+/** Follows the open run in the window until it reaches `end`; returns every distinct state of its tree. */
+async function follow(end, ms = 60_000) {
   const states = [];
-  const stop = Date.now() + ms;
-  while (Date.now() < stop) {
-    const state = await page.ev(`JSON.stringify({
-      run: document.querySelector(".run-bar .chip")?.dataset.status ?? null,
-      tasks: [...document.querySelectorAll(".node-task")].map((n) => n.querySelector(".node-title").textContent + "=" + n.dataset.status),
+  let last = "";
+  for (const stop = Date.now() + ms; Date.now() < stop; ) {
+    const now = await page.ev(`JSON.stringify({
+      run: ${$("#run .status")}?.dataset.status ?? null,
+      tasks: ${$$(TASKS)}.map((node) => node.querySelector(".node-title").textContent + "=" + node.dataset.status),
     })`);
-    if (states.at(-1) !== state) states.push(state);
-    if (JSON.parse(state).run === end && !(await page.ev(`!!document.querySelector(".run-bar")?.querySelector("#run-pause")`))) return states;
+    if (now !== last) states.push(JSON.parse(now));
+    last = now;
+    if (states.at(-1).run === end && !(await page.ev(there("#run-pause")))) return states;
     await page.sleep(200);
   }
   return states;
 }
+const runIs = (status, ms) => page.waitFor(`${$("#run .status")}?.dataset.status === ${quote(status)}`, ms);
+const newestRun = async () => page.invoke("run_detail", { id: (await page.invoke("list_runs", { project }))[0].id });
 
 // ----- the flow
 
-let page;
 try {
-  page = await launch();
+  await launch();
 
-  // The CLI NOAH found must be the fake one, or nothing else runs.
+  // The CLI that was found must be the fake one, or nothing else runs.
   const status = await page.invoke("provider_status");
   const claude = status.find((item) => item.provider === "claude_code");
-  must("NOAH uses the fake Claude Code", inside(claude?.install?.path, home), claude?.install?.path);
+  must("AI Workspace uses the fake Claude Code", inside(claude?.install?.path, home), claude?.install?.path);
   const found = status.filter((item) => item.install).map((item) => item.install.path);
   must("no CLI from this machine is in reach", found.every((path) => inside(path, temp)), found.join(", "));
-  check("starts empty: no project, no runs", await page.ev(`!!document.querySelector(".workspace-empty")`));
-  check("the start finds the signed-in account and points at step 2, the folder", await page.waitFor(`[...document.querySelectorAll(".start > ol > li")].map((step) => step.dataset.state).join() === "done,now,later" && document.querySelectorAll(".start .button-primary").length === 1 && document.querySelector("#start-folder").classList.contains("button-primary") && document.querySelector("#start-task").disabled`, 20_000));
-  writeFileSync(join(shots, "0-start.png"), await page.screenshot());
+  const steps = `${$$(".start ol > li[data-state]")}.map((step) => step.dataset.state).join()`;
+  check("starts empty: no project, no runs", await page.waitFor(`${there(".start")} && !${there(".projects")}`));
+  check("the start finds the signed-in account and points at step 2, the folder", await page.waitFor(`${steps} === "done,now,later" && ${$$(".start [data-kind=primary]")}.map((button) => button.id).join() === "start-folder" && ${$("#start-task")}.disabled`, 20_000));
+  await shot("0-start");
 
   // The folder picker is the system's dialog; the test adds the folder the way it would.
   await page.invoke("add_project", { path: project });
   await page.invoke("save_team", { team: { id: "e2e-web", name: "Web", description: "Writes pages.", icon: "globe", enabled: true, levels: [{ name: "Pages", agentIds: ["text-processing", "development"] }], builtIn: false } });
-  await page.ev(`localStorage.setItem("noah.project", ${JSON.stringify(project)}); location.reload(); 1`);
-  check("the window opens on Home", await page.waitFor(`!!document.querySelector(".home")`));
-  check("with a folder there, step 3 is next", await page.waitFor(`[...document.querySelectorAll(".start > ol > li")].map((step) => step.dataset.state).join() === "done,done,now"`, 20_000));
-  await openProjectFromHome(page);
-  check("before the first run the box for the task takes the middle, and the options wait", await page.waitFor(`(() => { const shown = (s) => (document.querySelector(s)?.getClientRects().length ?? 0) > 0; return shown(".first-question") && shown("#requirement") && !shown(".main-panel") && !shown(".team-picker") && !shown(".view-head"); })()`));
-  await page.click(`document.querySelector(".first-examples button")`);
-  check("an example fills the box", await page.waitFor(`document.querySelector("#requirement").value === document.querySelector(".first-examples button").textContent`));
-  writeFileSync(join(shots, "0-first.png"), await page.screenshot());
-  await page.type(`document.querySelector("#requirement")`, "");
-  // The steps below use the options, so they stay open.
-  await page.click(`document.querySelector("#run-options")`);
-  check("one click shows the options, and keeps them", await page.waitFor(`!!document.querySelector(".plan-picker") && localStorage.getItem("noah.runOptions") === "open"`));
-  check("every agent may take work until a team is chosen", await page.ev(`document.querySelector(".team-picker-label").textContent === "All agents"`));
-  await page.click(`document.querySelector(".team-picker-button")`);
-  await page.click(`document.querySelector("[data-everyone]")`);
-  await page.click(`document.querySelector(".team-picker-button")`);
-  await page.click(`document.querySelector(".project-bar .back")`);
-  check("the back button returns to Home", await page.waitFor(`!!document.querySelector(".home") && !document.querySelector(".workspace")`));
-  check("Home shows when the project was opened", await page.waitFor(`document.querySelector(".project-card")?.textContent.includes("Opened")`));
-  await openProjectFromHome(page);
+  await page.ev(`localStorage.setItem("noah.project", ${quote(project)}); 1`);
+  await reload();
+  check("the window opens on Home", await page.waitFor(there(".projects")));
+  check("with a folder there, step 3 is next", await page.waitFor(`${steps} === "done,done,now"`, 20_000));
+  await openProject();
+  check("before the first run the box for the task takes the middle, and the options wait", await page.waitFor(`(() => { const shown = (selector) => (document.querySelector(selector)?.getClientRects().length ?? 0) > 0; return shown("#first-question") && shown("#requirement") && !shown(".panels") && !shown("#run") && !shown(".run-options"); })()`));
+  const example = $(".first-examples button");
+  await page.click(example);
+  check("an example fills the box", await page.waitFor(`${$("#requirement")}.value === ${example}.textContent`));
+  await shot("0-first");
+  await withOptions(async () => {
+    const team = (id) => $(`#run-teams input[name="${id}"]`);
+    check("every agent may take work until a team is chosen", await page.ev(`${team("*")}.checked`));
+    await page.click(team("*"));
+    check("a run cannot start before a team is chosen", await page.waitFor(`${$("#run-start")}.disabled && !!${unusual("Choose at least one team")}`));
+    await page.click(team("e2e-web"));
+  });
+  check("the chosen team stands under the box", await page.waitFor(`${unusual("Only these teams: ")}?.textContent === "Only these teams: Web" && !${$("#run-start")}.disabled`));
+  await page.type($("#requirement"), "");
+  await goHome();
+  check("Home shows when the project was opened", await page.waitFor(`${$(".projects time")}?.textContent.includes("Opened")`));
+  await openProject();
 
-  // 1. An Orchestrator run: the tree follows it live, the Inspector explains it, Undo reverses it.
-  await start(page, "Add a menu page and style it.");
-  const states = await follow(page, "completed");
-  const seen = states.map((state) => JSON.parse(state));
-  check("run completed", seen.at(-1)?.run === "completed", states.at(-1));
+  // 1. An Orchestrator run: the tree follows it live, the details explain it, Undo reverses it.
+  await start("Add a menu page and style it.");
+  const seen = await follow("completed");
+  check("run completed", seen.at(-1)?.run === "completed", JSON.stringify(seen.at(-1)));
   check("tree showed planning, then each task working, then done",
     seen.some((state) => state.run === "planning") &&
       seen.some((state) => state.tasks.includes("Write the menu page=running")) &&
       seen.some((state) => state.tasks.includes("Style the menu=running") || state.tasks.includes("Style the menu=reviewing")) &&
       seen.at(-1)?.tasks.every((item) => item.endsWith("=completed")),
-    `${states.length} states`);
-  const teamLanes = await page.ev(`[...document.querySelectorAll(".node-team .node-title")].map((n) => n.textContent)`);
-  check("the tree has one lane, the team the Orchestrator named; the made-up team became the team that holds the agent", teamLanes.join() === "Web", teamLanes.join());
-  check("the team's box leads to its agents", await page.ev(`document.querySelectorAll(".node-team").length === 1 && document.querySelectorAll(".node-agent").length >= 2`));
+    `${seen.length} states`);
+  const lanes = await page.ev(`${$$("#panel-tree .node[data-kind=team] .node-title")}.map((name) => name.textContent).join()`);
+  check("the tree has one lane, the team the Orchestrator named; the made-up team became the team that holds the agent", lanes === "Web", lanes);
+  check("the team's box leads to its agents", await page.ev(`${$$("#panel-tree .node[data-kind=agent]")}.length >= 2`));
   check("files written by the run", fileText("menu.html") === "<h1>Menu</h1>\n" && fileText("style.css") === "body { color: #333; }\n");
-  await page.click(`[...document.querySelectorAll(".node-task")].find((n) => n.textContent.includes("Style the menu")).querySelector(".node-main")`);
-  await page.sleep(400);
-  check("picking a task in the tree opens its details beside the tree", await page.ev(`(() => { const tree = document.querySelector("#panel-tree").getBoundingClientRect(); const details = document.querySelector("#panel-details").getBoundingClientRect(); return tree.width > 600 && details.width > 300 && details.left >= tree.right - 1; })()`));
-  check("the points the reviewer let through are ticked", await page.ev(`document.querySelectorAll(".points li").length > 0 && [...document.querySelectorAll(".points li")].every((point) => point.dataset.met === "true")`), await page.ev(`document.querySelector(".points")?.outerHTML.slice(0, 300) ?? ""`));
-  check("a finished task is at the end of its way", await page.ev(`[...document.querySelectorAll(".stage-track li")].map((step) => step.dataset.state).join() === "done,done,done,done"`));
-  const sections = await page.ev(`[...document.querySelectorAll(".inspector h3")].map((h) => h.textContent)`);
-  check("Inspector shows input, output and history", ["What to do", "Result", "History"].every((name) => sections.includes(name)), sections.join("/"));
-  const history = await page.ev(`document.querySelector(".inspector .mini-log")?.textContent ?? ""`);
+  await page.click(inTree("Style the menu"));
+  must("a task in the tree opens its details", await sideIs("Style the menu"));
+  check("the details stand beside the tree, which keeps its room", await page.waitFor(`(() => { const tree = ${$("#panel-tree")}.getBoundingClientRect(); const side = ${$(".ui-side")}.getBoundingClientRect(); return tree.width > 600 && side.width > 300 && side.left >= tree.right - 1; })()`));
+  check("the points the reviewer let through are ticked", await page.ev(`${$$(".points li")}.length > 0 && ${$$(".points li")}.every((point) => point.dataset.met === "true")`));
+  check("a finished task is at the end of its way", await page.ev(`${$$(".stages li")}.map((step) => step.dataset.state).join() === "done,done,done,done"`));
+  const sections = await page.ev(`${$$(".ui-side :is(.ui-section h2, summary)")}.map((name) => name.firstChild.textContent)`);
+  check("the details show input, output and history", ["What to do", "Result", "History"].every((name) => sections.includes(name)), sections.join("/"));
+  const history = await page.ev(`${$(".ui-side .lately")}?.textContent ?? ""`);
   check("history includes the review", history.includes("In review"), history.slice(0, 200));
-  const live = await page.ev(`document.querySelector(".inspector .live-output")?.textContent ?? ""`);
+  const live = await page.ev(`${$("#live-output")}?.textContent ?? ""`);
   check("live output reads as text, not raw JSON", live !== "" && !live.includes('{"'), live.slice(0, 200));
-  writeFileSync(join(shots, "1-details.png"), await page.screenshot());
-  await openTab(page, "tree");
-  check("the tree marks the task whose details are open", await page.waitFor(`!document.querySelector("#panel-tree").hidden && document.querySelector(".node-task .node-main[aria-pressed=true]")?.textContent.includes("Style the menu")`));
-  writeFileSync(join(shots, "1-run.png"), await page.screenshot());
-  await openTab(page, "list");
-  check("the list shows the same tasks with who does them, and the same one marked", await page.waitFor(`document.querySelectorAll("#panel-list tbody tr").length === 2 && document.querySelector("#panel-list tr[data-selected]")?.textContent.includes("Style the menu")`));
-  await page.ev(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); 1`);
-  check("Escape closes the details", await page.waitFor(`!document.querySelector("#panel-details") && !document.querySelector("#panel-list tr[data-selected]")`));
-  await page.ev(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true })); 1`);
-  must("Ctrl+K opens the finder", await page.waitFor(`!!document.querySelector("dialog.finder[open]")`));
-  await page.type(`document.querySelector("#finder-input")`, "write menu");
-  await page.waitFor(`document.querySelectorAll("#finder-list [role=option]").length === 1`);
-  await page.click(`document.querySelector("#finder-list [role=option]")`);
-  check("the finder opens a task by a few letters of its name", await page.waitFor(`!document.querySelector("dialog.finder") && document.querySelector(".inspector h2")?.textContent === "Write the menu page"`));
-  await page.click(`document.querySelector(".details-head button")`);
-  await openTab(page, "overview");
-  check("Overview says that nothing waits for the user", await page.waitFor(`document.querySelector("#panel-overview .fix-none") && document.querySelector(".overview-count").textContent.includes("of 2 tasks done")`));
-  writeFileSync(join(shots, "1-overview.png"), await page.screenshot());
-  await openTab(page, "tree");
+  check("the tree marks the task whose details are open", await page.ev(`${$(`${TASKS} .node-main[aria-pressed=true]`)}?.textContent.includes("Style the menu")`));
+  await shot("1-run");
+  await openPanel(page, "list");
+  check("the list shows the same tasks with who does them, and the same one marked", await page.waitFor(`${$$("#panel-list tbody tr")}.length === 2 && ${$("#panel-list tr[data-selected]")}?.textContent.includes("Style the menu")`));
+  await page.key("Escape");
+  check("Escape closes the details", await page.waitFor(`!${there(".ui-side")} && !${there("#panel-list tr[data-selected]")}`));
+  await page.key("k", { ctrl: true });
+  must("Ctrl+K opens the finder", await page.waitFor(there("dialog.ui-finder[open]")));
+  await page.type($(".ui-finder-box input"), "write menu");
+  await page.waitFor(`${$$(".ui-finder [role=option]")}.length === 1`);
+  await page.key("Enter");
+  check("the finder opens a task by a few letters of its name", (await sideIs("Write the menu page")) && (await page.ev(`!${there("dialog[open]")}`)));
+  await page.click($(".ui-side-head .ui-close"));
+  await openPanel(page, "overview");
+  check("Overview says that nothing waits for the user", await page.waitFor(`!${there("#panel-overview .fixes")} && ${$("#panel-overview .standing p")}?.textContent === "2 of 2 tasks done"`));
+  await shot("1-overview");
 
-  // Progress lists what the agent did, step by step, and never what was in the files it read.
-  await openSteps(page, "t-menu");
-  const did = JSON.parse(await page.ev(`JSON.stringify([...document.querySelectorAll('#panel-progress [data-task="t-menu"] .steps > li')].map((line) => line.textContent.trim()))`));
-  check("Progress shows each step the agent took, in order", did.length === 4 && did[1].includes("I will look at the home page first.") && did[2].includes("Read") && did[2].includes("index.html") && did[2].includes("2 lines") && did[3].includes("Write") && did[3].includes("+<h1>Menu</h1>"), JSON.stringify(did));
-  check("what was in a file the agent read is kept nowhere", !JSON.stringify(await page.invoke("run_detail", { id: (await page.invoke("list_runs", { project }))[0].id })).includes("PRIVATE LINE"));
-  writeFileSync(join(shots, "1-steps.png"), await page.screenshot());
-  await openTab(page, "tree");
+  // The tasks list what the agent did, step by step, and never what was in the files it read.
+  await openSteps("t-menu");
+  const did = await page.ev(`${$$('#panel-tasks [data-task="t-menu"] .steps > li')}.map((line) => line.textContent.trim())`);
+  check("each step the agent took is there, in order", did.length === 4 && did[1].includes("I will look at the home page first.") && did[2].includes("Read") && did[2].includes("index.html") && did[2].includes("2 lines") && did[3].includes("Write") && did[3].includes("+<h1>Menu</h1>"), JSON.stringify(did));
+  check("what was in a file the agent read is kept nowhere", !JSON.stringify(await newestRun()).includes("PRIVATE LINE"));
+  await shot("1-steps");
+  await openPanel(page, "tree");
 
   // What the project is stays in its setup, and what the agents learned in the shared notes.
   const setup = (await page.invoke("project_setup", { project })).setup;
   check("the answers are kept for the project", setup?.about === "A site for a lemonade stand." && setup.keepOut.join() === "private/**" && setup.untilDone && !setup.askEveryTime, JSON.stringify(setup));
-  check("the command bar is at the bottom", await page.ev(`(() => { const bar = document.querySelector(".command-bar").getBoundingClientRect(); const main = document.querySelector(".main-panel").getBoundingClientRect(); return bar.top >= main.bottom - 1; })()`));
-  check("the project's menu names its pages, with the tasks counted, and only the Workflow page has two sides here", await page.ev(`[...document.querySelectorAll(".rail-views button")].map((b) => b.id).join() === "view-overview,view-workflow,view-tasks,view-history,view-files,view-knowledge,view-usage" && document.querySelector("#view-tasks .rail-count").textContent === "2/2" && [...document.querySelectorAll(".workspace [role=tab]")].map((b) => b.id).join() === "tab-tree,tab-list"`));
-  check("the run went through plan, do and check", await page.ev(`[...document.querySelectorAll(".go-step")].map((step) => step.dataset.state).join() === "done,done,done"`));
-  await page.click(`document.querySelector("#see-files")`);
-  check("a finished run leads to the files it changed", await page.waitFor(`!document.querySelector("#panel-git").hidden && document.querySelector("#view-files").getAttribute("aria-current") === "page"`));
-  await openTab(page, "tree");
-  check("Go says that everything is done", await page.waitFor(`document.querySelector(".go-strip")?.textContent.includes("2 of 2 done")`), await page.ev(`document.querySelector(".go-strip")?.textContent ?? ""`));
-  await openTab(page, "notes");
-  check("a note an agent left is there for the others", await page.waitFor(`document.querySelector(".shared-notes li")?.textContent.includes("Pages are plain HTML without a build step.") && document.querySelector(".shared-notes li").textContent.includes("Write the menu page")`));
-  writeFileSync(join(shots, "1-notes.png"), await page.screenshot());
-  await openTab(page, "tree");
+  check("the box for the next task is under the tree", await page.ev(`${$("#task-box")}.getBoundingClientRect().top >= ${$(".panels")}.getBoundingClientRect().bottom - 1 && ${$("#task-box")}.getBoundingClientRect().bottom <= window.innerHeight`));
+  check("the project's menu names its pages, with the tasks counted", await page.ev(`${$$(".ui-nav [data-to]")}.map((item) => item.dataset.to).join() === "overview,workflow,tasks,history,files,knowledge,usage,agents,accounts,settings" && ${$(".ui-nav [data-to=tasks] small")}.textContent === "2/2"`));
+  check("the run went through plan, do and check", await page.ev(`${$$("#run-flow .run-steps > span")}.map((step) => step.dataset.state).join() === "done,done,done" && ${$("#run-flow b")}.title === "2 of 2 done"`));
+  await page.click($("#see-files"));
+  check("a finished run leads to the files it changed", await page.waitFor(`${$("#panel-files")}?.hidden === false && ${$(".ui-nav [data-to=files]")}.getAttribute("aria-current") === "page" && ${$$("#git-files li")}.map((file) => file.dataset.file).join() === "menu.html,style.css"`));
+  await openPanel(page, "notes");
+  check("a note an agent left is there for the others", await page.waitFor(`${$("#shared-notes .note")}?.textContent.includes("Pages are plain HTML without a build step.") && ${$("#shared-notes .note")}.textContent.includes("Write the menu page")`));
+  await shot("1-notes");
+  await openPanel(page, "tree");
 
-  await page.button("Undo run");
-  await page.click(`document.querySelector("dialog[open] .dialog-actions button:last-child")`);
+  await page.click($("#run-undo"));
+  must("undoing asks first", await page.waitFor(`!!${YES}`));
+  await page.click(YES);
   for (let i = 0; i < 60 && fileText("menu.html") !== null; i++) await page.sleep(150);
   const leftover = git("status", "--porcelain").trim();
   check("Undo puts the project back", fileText("menu.html") === null && fileText("style.css") === null && leftover === "", leftover);
+  check("and says so", await told(page, "Files put back"), await toasts(page));
 
   // 2. A workflow drawn in the editor: build, review that asks for changes, fix.
-  await page.click(`document.querySelector(".rail [data-page=agents]")`);
-  await page.button("Workflows");
-  await page.click(`[...document.querySelectorAll(".workflows-page .page-actions button")].find((b) => b.textContent.includes("New workflow"))`);
-  must("editor opened", await page.waitFor(`document.querySelectorAll(".wf-node").length === 7`));
-  const instruct = async (index, text) => {
-    await page.ev(`document.querySelectorAll(".wf-node")[${index}].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1 })); 1`);
-    await page.sleep(150);
-    await page.type(`document.querySelector(".wf-form textarea")`, text);
+  const side = async (index) => {
+    await page.click(`${$$(".toolbar .ui-choice input")}[${index}]`);
+    await page.waitFor(`${$$(".toolbar .ui-choice input")}[${index}].checked`);
+  };
+  await openPage(page, "agents");
+  await side(2);
+  await page.click($("#new-workflow"));
+  must("the workflow editor opens", await page.waitFor(`${$$(".node[data-step]")}.length === 7`));
+  const instruct = async (index, words) => {
+    await page.click(`${$$(".node[data-step]")}[${index}].querySelector(".node-main")`);
+    must(`step ${index + 1} opens beside the drawing`, await page.waitFor(`${$$(".node[data-step]")}[${index}].hasAttribute("data-selected") && ${there(".ui-side textarea[name=instruction]")}`));
+    await page.type(theSide("textarea[name=instruction]"), words);
   };
   await instruct(1, "E2E-BUILD Write about.html.");
   await instruct(2, "E2E-STRICT-REVIEW Check the about page has a heading.");
   await instruct(5, "E2E-FIX Apply the review.");
-  await page.type(`document.querySelector(".wf-name")`, "Build, check, fix");
-  check("workflow can run", await page.waitFor(`document.querySelector(".wf-check h2")?.textContent === "Ready to run"`));
-  await page.button("Save");
-  check("workflow saved", await page.waitFor(`!document.querySelector(".wf-toolbar .tag")`));
+  await page.key("Escape");
+  await pickItem(page, $("#workflow-menu"), "rename");
+  must("the workflow can be named", await page.waitFor(there("#rename-workflow input[name=name]")));
+  await page.type($("#rename-workflow input[name=name]"), "Build, check, fix");
+  await page.key("Enter");
+  check("workflow can run, and is not saved yet", await page.waitFor(`${$("#workflow-state")}.textContent === "Ready to runNot saved"`), await page.ev(`${$("#workflow-state")}.textContent`));
+  await shot("2-editor");
+  await page.click($("#save-workflow"));
+  check("workflow saved", (await told(page, "Build, check, fix saved")) && (await page.waitFor(`${$("#workflow-state")}.textContent === "Ready to run"`)), await toasts(page));
   const workflows = await page.invoke("list_workflows", { project });
   must("workflow stored", workflows.length === 1 && workflows[0].name === "Build, check, fix");
 
-  await page.click(`document.querySelector(".rail [data-page=workspace]")`);
-  await openProjectFromHome(page);
-  await page.type(`document.querySelector(".plan-picker select")`, workflows[0].id);
-  await start(page, "Write an about page.");
-  const flow = (await follow(page, "completed")).map((state) => JSON.parse(state));
-  check("workflow run completed through the fix route",
-    JSON.stringify(flow.at(-1)?.tasks) === JSON.stringify(["Build step=completed", "Review step=completed", "Apply the review=completed"]),
-    JSON.stringify(flow.at(-1)?.tasks));
+  await backToProject();
+  await withOptions(() => page.type($(".run-options select[name=plan]"), workflows[0].id));
+  await start("Write an about page.");
+  const flow = await follow("completed");
+  check("workflow run completed through the fix route", flow.at(-1)?.tasks.join() === "Build=completed,Review=completed,Apply the review=completed", JSON.stringify(flow.at(-1)?.tasks));
   check("fix step's work is in the project", fileText("about.html") === "<h1>About</h1>\n");
-  const root = await page.ev(`document.querySelector(".node-orchestrator .node-title")?.textContent ?? ""`);
+  const root = await page.ev(`${$("#panel-tree .node[data-kind=orchestrator] .node-title")}?.textContent ?? ""`);
   check("a workflow run's top box is the workflow, not the Orchestrator", root === "Build, check, fix", root);
-  await page.click(`[...document.querySelectorAll(".node-task")].find((n) => n.textContent.includes("Review step")).querySelector(".node-main")`);
-  await page.sleep(300);
-  const verdict = await page.ev(`document.querySelector(".inspector").textContent`);
-  check("Inspector shows the review's verdict and findings", verdict.includes("Needs changes") && verdict.includes("No heading."));
-  check("Inspector names the step a task waits for, not its id", verdict.includes("Build step") && !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(verdict));
-  const activity = await page.ev(`[...document.querySelectorAll(".activity li")].map((l) => l.textContent).join(" | ")`);
-  check("activity names steps, not ids", activity.includes("Review step: Done") && !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(activity));
-  await openTab(page, "progress");
-  check("the Progress tab lists every task under its own state", await page.waitFor(`document.querySelectorAll("#panel-progress .progress-group[data-phase=passed] .progress-row").length === 3 && !document.querySelector("#panel-progress .progress-group[data-phase=failed]")`));
-  check("the Progress tab counts the passed tasks", await page.ev(`document.querySelector("#panel-progress .progress-counts [data-phase=passed] b")?.textContent === "3"`));
-  check("Go counts the tasks", await page.ev(`document.querySelector(".go-strip")?.textContent.includes("3 of 3 done")`));
-  await page.click(`document.querySelector("#panel-progress .progress-row .link")`);
-  check("a task picked in Tasks opens its details", await page.waitFor(`!!document.querySelector("#panel-details") && document.querySelector(".inspector h2")?.textContent === document.querySelector("#panel-progress .progress-row .link").textContent`));
-  await openTab(page, "tree");
-  writeFileSync(join(shots, "2-workflow.png"), await page.screenshot());
+  await page.click(`${unusual("Workflow: Build, check, fix")}.querySelector("button")`);
+  check("its X gives the next run back to the Orchestrator", await page.waitFor(`!${unusual("Workflow: ")}`));
+  await page.click(inTree("Review"));
+  must("the review's details open", await sideIs("Review"));
+  const verdict = await page.ev(`${$(".ui-side")}.textContent`);
+  check("the details show the review's verdict and findings", verdict.includes("Needs changes") && verdict.includes("No heading."));
+  check("the details name the step a task waits for, not its id", verdict.includes("Build") && !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(verdict));
+  await openPanel(page, "activity");
+  const activity = await page.ev(`${$$("#panel-activity .activity li")}.map((line) => line.textContent).join(" | ")`);
+  check("activity names steps, not ids", activity.includes("Review: Done") && !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(activity), activity.slice(-300));
+  await openPanel(page, "tasks");
+  check("every task is under its own state, and counted", await page.waitFor(`${$$("#panel-tasks .task[data-phase=passed]")}.length === 3 && !${there("#panel-tasks .task[data-phase=failed]")} && ${$("#panel-tasks .phases [data-phase=passed] b")}?.textContent === "3" && ${$("#run-flow b")}.title === "3 of 3 done"`));
+  const first = $("#panel-tasks .task-line button");
+  await page.click(first);
+  check("a task picked among the tasks opens its details", await sideIs(await page.ev(`${first}.textContent`)));
+  await openPanel(page, "tree");
+  await shot("2-workflow");
 
-  // 3. Instant Chat: the answer appears while it is written; a suggested task goes to the command bar.
-  await page.click(`document.querySelector(".rail [data-page=chat]")`);
-  must("the Chat page opens", await page.waitFor(`!!document.querySelector(".chat-page .chat-compose textarea")`));
-  check("the project picker sits beside the title and the read switch is in the chat card", await page.ev(`(() => { const h = document.querySelector(".chat-title-row h1").getBoundingClientRect(); const p = document.querySelector(".chat-project select").getBoundingClientRect(); return Math.abs((h.top + h.bottom) / 2 - (p.top + p.bottom) / 2) < 20 && p.left >= h.right && !!document.querySelector(".chat-card .chat-share input"); })()`));
-  check("the conversation uses the page's full width", await page.ev(`(() => { const b = document.querySelector(".chat-page-body").getBoundingClientRect(); const page = document.querySelector(".chat-page").getBoundingClientRect(); return b.width >= page.width - 2; })()`));
-  check("the chat box stays at the bottom of the page", await page.ev(`(() => { const f = document.querySelector(".chat-page .chat-compose").getBoundingClientRect(); const b = document.querySelector(".chat-page-body").getBoundingClientRect(); return Math.abs(f.bottom - b.bottom) < 2; })()`));
-  await page.type(`document.querySelector(".chat-compose textarea")`, "When does the stand open?");
-  check("Shift+Enter makes a new line and does not send", await (async () => {
-    await page.ev(`document.querySelector(".chat-compose textarea").focus(); 1`);
-    await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8 });
-    await page.sleep(300);
-    return await page.ev(`!document.querySelector(".chat-message[data-writing]") && document.querySelectorAll(".chat-message").length === 0`);
-  })());
+  // 3. Questions about the project: the answer appears while it is written; a suggested task goes to the box.
+  await openPage(page, "chat");
+  must("the page for questions opens", await page.waitFor(there("#chat-text")));
+  check("the project is picked beside the title, and whether files may be read in the box", await page.ev(`${there(".ui-page-head select[name=project]")} && ${there(".chat-box .ui-switch input")}`));
+  check("the box stays at the bottom of the page", await page.ev(`(() => { const box = ${$(".chat-box")}.getBoundingClientRect(); const page = ${$(".ui-main")}.getBoundingClientRect(); return box.bottom <= page.bottom && page.bottom - box.bottom < 40; })()`));
+  await page.type($("#chat-text"), "When does the stand open?");
+  await page.ev(`${$("#chat-text")}.focus(); 1`);
+  await page.key("Enter", { shift: true });
+  await page.sleep(300);
+  check("Shift+Enter makes a new line and does not send", await page.ev(`${$$(".chat-list li")}.length === 0`));
   // The page itself notes every text the answer shows: looking now and then from here can miss the
   // half-written ones, which stay for less than a second.
   await page.ev(`(() => {
-    window.__written = [];
-    window.__gaps = 0;
-    window.__watch = new MutationObserver(() => {
-      const text = document.querySelector(".chat-message[data-writing] .chat-text")?.textContent;
-      if (text && window.__written.at(-1) !== text) window.__written.push(text);
-      if (document.querySelector(".chat-message") && !document.querySelector(".chat-message[data-role=assistant]")) window.__gaps++;
+    window.written = [];
+    window.gaps = 0;
+    window.watch = new MutationObserver(() => {
+      const text = ${$(".chat-list li[data-writing] .ui-prose")}?.textContent;
+      if (text && window.written.at(-1) !== text) window.written.push(text);
+      if (${there(".chat-list li")} && !${there(".chat-list li[data-role=assistant]")}) window.gaps++;
     });
-    window.__watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+    window.watch.observe(document.body, { subtree: true, childList: true, characterData: true });
     return 1;
   })()`);
-  await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
-  check("Enter sends the question", await page.waitFor(`document.querySelectorAll(".chat-message").length >= 1`, 10_000));
-  check("answer finished", await page.waitFor(`!document.querySelector(".chat-message[data-writing]")`, 15_000));
-  const written = await page.ev(`(window.__watch.disconnect(), window.__written)`);
-  check("answer streams while written", written.some((text) => text.startsWith("The stand") && text !== CHAT.reply && CHAT.reply.startsWith(text)), JSON.stringify(written));
-  const reply = await page.ev(`[...document.querySelectorAll(".chat-message[data-role=assistant] .chat-text")].at(-1)?.textContent`);
+  await page.key("Enter");
+  check("Enter sends the question", await page.waitFor(there(".chat-list li[data-role=user]"), 10_000));
+  check("answer finished", await page.waitFor(`${$$(".chat-list li")}.length === 2 && !${there(".chat-list li[data-writing]")}`, 15_000));
+  const written = await page.ev(`(window.watch.disconnect(), window.written)`);
+  check("answer streams while written", written.some((words) => words.startsWith("The stand") && words !== CHAT.reply && CHAT.reply.startsWith(words)), JSON.stringify(written));
+  const reply = await page.ev(`${$$(".chat-list li[data-role=assistant] .ui-prose")}.at(-1)?.textContent.trim()`);
   check("full answer shown", reply === CHAT.reply, reply);
-  check("the answer is never gone between being written and being saved", (await page.ev(`window.__gaps`)) === 0);
+  check("the answer is never gone between being written and being saved", (await page.ev(`window.gaps`)) === 0);
   // Each CLI keeps its own model. Questions about no project are for the Chat program.
-  const pick = (index, value) => page.ev(`(() => { const s = document.querySelectorAll(".chat-actions select")[${index}]; s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
-  check("one list holds the three CLIs", await page.ev(`[...document.querySelectorAll(".chat-actions select")[0].options].map((o) => o.value).join() === "claude_code,codex_cli,antigravity"`));
-  await page.waitFor(`document.querySelectorAll(".chat-actions select")[1].options.length > 1`);
-  await pick(1, "haiku");
-  await pick(0, "codex_cli");
-  check("another CLI starts with its own model", await page.waitFor(`document.querySelectorAll(".chat-actions select")[1].value === "auto"`));
-  await pick(0, "claude_code");
-  check("the first one still has the model picked for it", await page.waitFor(`document.querySelectorAll(".chat-actions select")[1].value === "haiku"`));
-  await pick(1, "auto");
-  await page.click(`document.querySelector(".chat-elsewhere")`);
+  const [chatCli, chatModel] = [$("#chat select[name=cli]"), $("#chat select[name=model]")];
+  check("one list holds the three CLIs", await page.ev(`[...${chatCli}.options].map((option) => option.value).join() === "claude_code,codex_cli,antigravity"`));
+  await page.waitFor(`${chatModel}.options.length > 1`);
+  await page.type(chatModel, "haiku");
+  await page.type(chatCli, "codex_cli");
+  check("another CLI starts with its own model", await page.waitFor(`${chatModel}.value === "auto"`));
+  await page.type(chatCli, "claude_code");
+  check("the first one still has the model picked for it", await page.waitFor(`${chatModel}.value === "haiku"`));
+  await page.type(chatModel, "auto");
+  await page.button("Open Chat", $(".ui-page-head"));
   for (let i = 0; i < 50 && !existsSync(chatRecord); i++) await page.sleep(100);
-  check("Open Chat starts the Chat program", existsSync(chatRecord) && await page.ev(`!document.querySelector(".notice")`));
-  writeFileSync(join(shots, "3-ask.png"), await page.screenshot());
+  check("Open Chat starts the Chat program", existsSync(chatRecord) && (await toasts(page)) === "", await toasts(page));
+  await shot("3-ask");
   // AI accounts: the CLI's usage. Settings: updates.
-  await page.click(`document.querySelector(".rail [data-page=accounts]")`);
-  check("the CLI's percentages show without a click", await page.waitFor(`[...document.querySelectorAll("[aria-labelledby=cli-claude_code] .meter-value")].map((v) => v.textContent).join() === "45%,12%"`, 20_000));
-  writeFileSync(join(shots, "3-usage.png"), await page.screenshot());
-  await page.click(`document.querySelector(".rail [data-page=settings]")`);
-  await page.button("Updates", `document.querySelector(".settings-nav")`);
-  check("Settings shows the installed version", await page.waitFor(`document.querySelector("#section-updates + .hint")?.textContent.includes(${JSON.stringify(VERSION)})`));
-  check("updates are automatic at first", await page.waitFor(`document.querySelector(".update-auto input")?.disabled === false && document.querySelector(".update-auto input").checked`));
-  await page.click(`document.querySelector(".update-auto input")`);
+  await openPage(page, "accounts");
+  check("the CLI's percentages show without a click", await page.waitFor(`${$$(".cli[data-provider=claude_code] .ui-meters b")}.map((used) => used.textContent).join() === "45%,12%"`, 20_000));
+  await shot("3-usage");
+  await openPage(page, "settings");
+  check("Settings shows the installed version", await page.waitFor(`${$(".ui-main")}.textContent.includes(${quote(`AI Workspace ${VERSION}`)})`));
+  const auto = `${$$(".ui-main .ui-switch")}.find((line) => line.textContent.includes("Update AI Workspace automatically")).querySelector("input")`;
+  check("updates are automatic at first", (await page.invoke("auto_update")) === true && (await page.ev(`${auto}.checked`)));
+  await page.click(auto);
   await page.sleep(300);
   check("turning them off is kept", (await page.invoke("auto_update")) === false);
-  writeFileSync(join(shots, "3-updates.png"), await page.screenshot());
-  await page.click(`document.querySelector(".rail [data-page=chat]")`);
-  must("the project's chat comes back", await page.waitFor(`document.querySelectorAll(".chat-message").length === 2 && !!document.querySelector(".chat-suggestion button")`));
-  await page.click(`document.querySelector(".chat-suggestion button")`);
-  check("suggested task lands in the command bar", await page.waitFor(`document.querySelector("#requirement").value === ${JSON.stringify(CHAT.suggestedTask)}`));
-  writeFileSync(join(shots, "3-chat.png"), await page.screenshot());
-  await openTab(page, "tree");
+  await shot("3-settings");
+  await openPage(page, "chat");
+  must("the project's questions come back", await page.waitFor(`${$$(".chat-list li")}.length === 2 && ${there(".suggestion button")}`));
+  await page.click($(".suggestion button"));
+  check("suggested task lands in the box", await page.waitFor(`${$("#requirement")}?.value === ${quote(CHAT.suggestedTask)}`));
+  await shot("3-suggested");
+  await openPanel(page, "tree");
 
   // 4. Pause now undoes the working task; Resume finishes it.
-  await page.type(`document.querySelector(".plan-picker select")`, "");
-  await start(page, "SLOW-RUN: write slow.txt.");
-  must("slow task started", await page.waitFor(`[...document.querySelectorAll(".node-task")].some((n) => n.dataset.status === "running")`, 20_000));
+  await start("SLOW-RUN: write slow.txt.");
+  must("slow task started", await page.waitFor(there(`${TASKS}[data-status=running]`), 20_000));
   for (let i = 0; i < 40 && fileText("slow.txt") === null; i++) await page.sleep(100);
   check("the task changed a file before the pause", fileText("slow.txt") === "slow\n");
-  await openTab(page, "progress");
-  check("while an agent works, its steps are open and end with the tool at work", await page.waitFor(`(() => { const steps = [...document.querySelectorAll('#panel-progress [data-task="slow"] .steps > .step')]; return steps.length === 2 && steps[0].textContent.includes("Read") && steps[0].textContent.endsWith("1 line") && steps[1].dataset.kind === "working" && steps[1].textContent.includes("Edit") && steps[1].textContent.includes("slow.txt"); })()`, 8_000), await page.ev(`document.querySelector('#panel-progress [data-task="slow"]')?.textContent ?? ""`));
+  await openPanel(page, "tasks");
+  check("while an agent works, its steps are open and end with the tool at work", await page.waitFor(`(() => { const [read, now, ...more] = ${$$('#panel-tasks [data-task="slow"] .steps > li:not([data-kind=mark])')}; return more.length === 0 && read.textContent.includes("Read") && read.textContent.includes("1 line") && now.dataset.kind === "working" && now.textContent.includes("Edit") && now.textContent.includes("slow.txt"); })()`, 8_000), await page.ev(`${$('#panel-tasks [data-task="slow"]')}?.textContent ?? ""`));
   await page.ev(`document.documentElement.dataset.theme = "dark"; 1`);
   await page.sleep(300);
-  writeFileSync(join(shots, "4-working-dark.png"), await page.screenshot());
-  await page.ev(`document.documentElement.dataset.theme = localStorage.getItem("noah.theme") ?? "auto"; 1`);
-  check("the Orchestrator's planning is listed too", await page.ev(`document.querySelector("#panel-progress [data-plan]")?.textContent.includes("What it did (1)") ?? false`));
-  await openTab(page, "tree");
-  await page.click(`document.querySelector("#run-pause")`);
-  await page.click(`document.querySelector("[data-action=pauseNow]")`);
-  check("run paused", await page.waitFor(`document.querySelector(".run-bar .chip")?.dataset.status === "paused" && !!document.querySelector(".run-bar")?.textContent.includes("Resume")`, 20_000));
+  await shot("4-working-dark");
+  await page.ev(`document.documentElement.dataset.theme = "light"; 1`);
+  check("the Orchestrator's planning is listed too", await page.ev(`${$("#panel-tasks [data-plan]")}?.textContent.includes("What it did (1)") ?? false`));
+  await openPanel(page, "tree");
+  await pickItem(page, $("#run-pause"), "pauseNow");
+  check("run paused", (await runIs("paused", 20_000)) && (await page.waitFor(there("#run-resume"))));
   check("the paused task's change was undone", fileText("slow.txt") === null);
-  const waiting = await page.ev(`document.querySelector(".node-task")?.dataset.status`);
+  const waiting = await page.ev(`${$(TASKS)}?.dataset.status`);
   check("the task waits to run again", ["ready", "interrupted", "pending"].includes(waiting), waiting);
-  await page.button("Resume");
-  const resumed = (await follow(page, "completed", 40_000)).map((state) => JSON.parse(state));
-  check("resumed run completed", resumed.at(-1)?.run === "completed");
+  await page.click($("#run-resume"));
+  check("resumed run completed", (await follow("completed", 40_000)).at(-1)?.run === "completed");
   check("the task ran again and kept its work", fileText("slow.txt") === "slow\n");
 
   check("no errors in the window", page.errors.length === 0, page.errors.join(" | "));
 
   // 4b. Two tasks that do not wait for each other work side by side, each in its own worktree.
-  await start(page, "PARALLEL-RUN: write one.txt and two.txt.");
+  await start("PARALLEL-RUN: write one.txt and two.txt.");
   let together = false;
   let apart = false;
   for (let i = 0; i < 300 && !together; i++) {
-    const working = await page.ev(`[...document.querySelectorAll(".node-task")].filter((n) => n.dataset.status === "running").length`);
-    if (working === 2) {
-      together = true;
-      apart = fileText("one.txt") === null && fileText("two.txt") === null;
-    } else {
-      await page.sleep(100);
-    }
+    together = (await page.ev(`${$$(`${TASKS}[data-status=running]`)}.length`)) === 2;
+    if (together) apart = fileText("one.txt") === null && fileText("two.txt") === null;
+    else await page.sleep(100);
   }
   check("both tasks work at the same time", together);
   check("their work stays out of the project until it is checked", apart);
-  const parallel = (await follow(page, "completed", 40_000)).map((state) => JSON.parse(state));
+  const parallel = await follow("completed", 40_000);
   check("side-by-side run completed", parallel.at(-1)?.run === "completed", JSON.stringify(parallel.at(-1)));
   check("both tasks' work is in the project", fileText("one.txt") === "one\n" && fileText("two.txt") === "two\n");
   const listed = git("worktree", "list", "--porcelain").match(/^worktree /gm)?.length ?? 0;
-  const lanes = join(temp, "data", "worktrees");
-  const strays = existsSync(lanes) ? readdirSync(lanes).length : 0;
+  const worktrees = join(temp, "data", "worktrees");
+  const strays = existsSync(worktrees) ? readdirSync(worktrees).length : 0;
   check("every worktree was removed", listed === 1 && strays === 0, `${listed} listed, ${strays} folders`);
 
   // 4c. Tasks that fail: each says why, in the window's language; nothing of theirs stays; Retry runs only them.
-  await start(page, "FAIL-RUN: write some files.");
-  const failed = (await follow(page, "failed", 60_000)).map((state) => JSON.parse(state));
+  await start("FAIL-RUN: write some files.");
+  const failed = await follow("failed", 60_000);
   must("the run with failing tasks ends as failed", failed.at(-1)?.run === "failed", JSON.stringify(failed.at(-1)));
-  await openTab(page, "progress");
-  const readRows = async () => JSON.parse(await page.ev(`JSON.stringify(Object.fromEntries([...document.querySelectorAll("#panel-progress .progress-row")].map((row) => [row.dataset.task, { phase: row.dataset.phase, kind: row.querySelector(".progress-reason")?.dataset.kind ?? null, text: (row.querySelector(".progress-reason") ?? row.querySelector(".progress-body > .hint"))?.textContent ?? "", attempts: row.querySelectorAll(".progress-attempts li").length }])))`));
-  const rows = await readRows();
+  check("over the tree stands why, and how many failed", await page.waitFor(`${$("#run-why")}?.textContent.includes("client.html") && ${$("#run-flow")}.textContent.includes("4 failed")`), await page.ev(`(${$("#run-why")}?.textContent ?? "") + " / " + (${$("#run-flow")}?.textContent ?? "")`));
+  await openPanel(page, "tasks");
+  const rows = await readTasks();
   const says = (id, phase, kind, ...words) => rows[id]?.phase === phase && rows[id].kind === kind && words.every((word) => rows[id].text.includes(word));
-  check("Progress: the task that worked passed", says("f-good", "passed", null), JSON.stringify(rows["f-good"]));
-  check("Progress: a missing file is named as a failed check", says("f-check", "failed", "check", "client.html"), JSON.stringify(rows["f-check"]));
-  check("Progress: a change outside the allowed paths is named, with the file", says("f-paths", "failed", "paths", "outside.txt"), JSON.stringify(rows["f-paths"]));
-  check("Progress: a CLI that stops shows its code and its own words", says("f-exit", "failed", "cli", "3", "the disk is full"), JSON.stringify(rows["f-exit"]));
-  check("Progress: a refused review shows what the reviewer wants", says("f-review", "failed", "review", "The draft has no title.", "Add a title."), JSON.stringify(rows["f-review"]));
-  check("Progress: the task after a failed one did not start and names that task, not its id", says("f-after", "stopped", null, "Write the client page") && !rows["f-after"].text.includes("f-check"), JSON.stringify(rows["f-after"]));
+  check("Tasks: the one that worked passed", says("f-good", "passed", null), JSON.stringify(rows["f-good"]));
+  check("Tasks: a missing file is named as a failed check", says("f-check", "failed", "check", "client.html"), JSON.stringify(rows["f-check"]));
+  check("Tasks: a change outside the allowed paths is named, with the file", says("f-paths", "failed", "paths", "outside.txt"), JSON.stringify(rows["f-paths"]));
+  check("Tasks: a CLI that stops shows its code and its own words", says("f-exit", "failed", "cli", "3", "the disk is full"), JSON.stringify(rows["f-exit"]));
+  check("Tasks: a refused review shows what the reviewer wants", says("f-review", "failed", "review", "The draft has no title.", "Add a title."), JSON.stringify(rows["f-review"]));
+  check("Tasks: the one after a failed one did not start and names that task, not its id", says("f-after", "stopped", null, "Write the client page") && !rows["f-after"].text.includes("f-check"), JSON.stringify(rows["f-after"]));
   check("every try is listed: two for easy work, three for medium", rows["f-check"]?.attempts === 2 && rows["f-review"]?.attempts === 3, `${rows["f-check"]?.attempts}, ${rows["f-review"]?.attempts}`);
-  check("the run bar says why, and how many failed", await page.ev(`document.querySelector(".run-why")?.textContent.includes("client.html") && document.querySelector(".go-strip").textContent.includes("4 failed")`), await page.ev(`(document.querySelector(".run-why")?.textContent ?? "") + " / " + (document.querySelector(".go-strip")?.textContent ?? "")`));
-  check("every number in the summary can be read against its background", await page.ev(`[...document.querySelectorAll("#panel-progress .progress-counts b")].length === 3 && [...document.querySelectorAll("#panel-progress .progress-counts b")].every((b) => getComputedStyle(b).backgroundColor === "rgba(0, 0, 0, 0)")`));
-  writeFileSync(join(shots, "2-failed.png"), await page.screenshot());
-  await page.click(`document.querySelector('#panel-progress [data-task="f-review"] .link')`);
-  check("Details of a failed task shows the reason too", await page.waitFor(`document.querySelector(".inspector-detail[data-tone=danger]")?.textContent.includes("Add a title.")`));
-  check("the details say what to do about it", await page.ev(`document.querySelector(".inspector-detail .fix-how")?.textContent.includes("Read what the reviewer found")`));
-  await openTab(page, "overview");
-  check("Overview lists what went wrong, each with what to do, and leaves out the task that only waited", await page.waitFor(`document.querySelectorAll("#panel-overview .fixes li").length === 4 && [...document.querySelectorAll("#panel-overview .fixes .fix-how")].every((how) => how.textContent.length > 20) && document.querySelector("#view-overview .rail-count").textContent === "4" && document.querySelector("#open-fixes .badge").textContent === "4"`), await page.ev(`document.querySelector("#panel-overview .fixes")?.textContent ?? ""`));
-  writeFileSync(join(shots, "2-overview-failed.png"), await page.screenshot());
+  await shot("2-failed");
+  await page.click($('#panel-tasks [data-task="f-review"] .task-line button'));
+  check("the details of a failed task show the reason too, and what to do about it", await page.waitFor(`${theSide(".ui-note[data-tone=danger]")}?.textContent.includes("Add a title.") && ${theSide(".fix-how")}.textContent.includes("Read what the reviewer found")`));
+  await openPanel(page, "overview");
+  check("Overview lists what went wrong, each with what to do, and leaves out the task that only waited", await page.waitFor(`${$$("#panel-overview .fixes > li")}.length === 4 && ${$$("#panel-overview .fixes > li")}.every((fix) => /What to do: .{20}/.test(fix.textContent)) && ${$(".ui-nav [data-to=overview] .ui-count")}.textContent === "4"`), await page.ev(`${$("#panel-overview .fixes")}?.textContent ?? ""`));
+  await shot("2-overview-failed");
   const left = git("status", "--porcelain").trim();
   check("only the good task's file stayed in the project", fileText("good.txt") === "good\n" && ["client.html", "outside.txt", "inside.txt", "exit.txt", "draft.html", "after.txt"].every((name) => fileText(name) === null), left);
-  await page.ev(`localStorage.setItem("noah.language", "th"); location.reload(); 1`);
-  await page.sleep(500);
-  await openProjectFromHome(page);
-  await page.waitFor(`document.querySelectorAll("#panel-progress .progress-row").length === 6`);
-  await openTab(page, "progress");
-  const thai = await page.ev(`JSON.stringify([...document.querySelectorAll("#panel-progress .progress-reason strong, #panel-progress .progress-reason p, #panel-progress .progress-attempts p, #panel-progress .progress-body > .hint, .run-why")].map((e) => e.textContent))`);
-  check("in Thai, every reason is in Thai", JSON.parse(thai).length >= 14 && JSON.parse(thai).every((text) => /[\u0E00-\u0E7F]/.test(text)), JSON.parse(thai).filter((text) => !/[\u0E00-\u0E7F]/.test(text)).join(" | "));
-  writeFileSync(join(shots, "2-failed-th.png"), await page.screenshot());
-  await page.ev(`localStorage.setItem("noah.language", "en"); location.reload(); 1`);
-  await page.sleep(500);
-  await openProjectFromHome(page);
+  await inLanguage("th");
+  await openPanel(page, "tree");
+  await page.waitFor(there("#run-why"));
+  await openPanel(page, "tasks");
+  await page.waitFor(`${$$("#panel-tasks .task[data-task]")}.length === 6`);
+  const thai = await page.ev(`${$$("#panel-tasks :is(.task-reason b, .task-reason p, .attempts p, .task-says)")}.map((line) => line.textContent)`);
+  check("in Thai, every reason is in Thai", thai.length >= 14 && thai.every((words) => /[\u0E00-\u0E7F]/.test(words)), thai.filter((words) => !/[\u0E00-\u0E7F]/.test(words)).join(" | ") || String(thai.length));
+  await shot("2-failed-th");
+  await inLanguage("en");
   // The causes are gone now. Retry runs what did not finish and leaves the good task alone.
   writeFileSync(join(bin, "noah-fake-scenario.json"), JSON.stringify(scenario(true)));
-  must("Retry is offered", await page.waitFor(`[...document.querySelectorAll(".run-actions button")].some((b) => b.textContent.trim() === "Retry failed tasks")`));
-  await page.button("Retry failed tasks");
-  const retried = (await follow(page, "completed", 60_000)).map((state) => JSON.parse(state));
+  must("Retry is offered", await page.waitFor(`${$("#run-retry")}?.textContent === "Retry failed tasks"`));
+  await page.click($("#run-retry"));
+  const retried = await follow("completed", 60_000);
   check("after Retry the run completes", retried.at(-1)?.run === "completed", JSON.stringify(retried.at(-1)));
   check("the files of the failed tasks are there now", ["client.html", "inside.txt", "exit.txt", "draft.html", "after.txt"].every((name) => fileText(name) !== null) && fileText("outside.txt") === null);
-  const tried = Object.fromEntries((await page.invoke("run_detail", { id: (await page.invoke("list_runs", { project }))[0].id })).tasks.map((item) => [item.taskId, item]));
+  const tried = Object.fromEntries((await newestRun()).tasks.map((item) => [item.taskId, item]));
   check("the task that had worked was not run again", !retried.some((state) => state.tasks.some((item) => item.startsWith("Write good.txt=") && item !== "Write good.txt=completed")) && tried["f-good"]?.attempt === 1, String(tried["f-good"]?.attempt));
-  check("no failure is left in the window", await page.ev(`!document.querySelector(".run-why") && !document.querySelector("#panel-progress .progress-row[data-phase=failed]")`));
-  await openTab(page, "tree");
+  check("no failure is left in the window", await page.ev(`!${there("#run-why")} && !${there("#panel-tasks .task[data-phase=failed]")} && !${there(".ui-nav [data-to=overview] .ui-count")}`));
 
   // 4d. Commands are allowed for the run, but no agent has the tool: the window warns before the run,
   // a task that needs a command stops at once, and both say what to turn on.
-  const setTool = async (on) => {
-    await page.click(`document.querySelector('.agent-card[data-agent="development"] .agent-card-main')`);
-    must("the agent's settings open", await page.waitFor(`!!document.querySelector(".editor:not(.bulk-editor)")`));
-    await page.click(`[...document.querySelectorAll(".editor .check")].find((label) => label.textContent.trim() === "Run commands").querySelector("input")`);
-    await page.button("Save", `document.querySelector(".editor")`);
-    must(`Run commands is ${on ? "on" : "off"} for one agent`, await page.waitFor(`window.__TAURI_INTERNALS__.invoke("list_agents", {}).then((agents) => agents.find((agent) => agent.id === "development").tools.includes("shell") === ${on})`));
+  const agentRow = (id) => $(`.agents li[data-id="${id}"]`);
+  const openAgent = async (id) => {
+    await page.click(`${agentRow(id)}.querySelector(".agent")`);
+    must(`the settings of ${id} open`, await page.waitFor(`${agentRow(id)}.hasAttribute("data-open") && ${there(".ui-side #save-agent")}`));
   };
-  check("no warning while commands are off", await page.ev(`!document.querySelector(".command-warning")`));
-  await page.click(`document.querySelector(".command-options .check input")`);
-  check("allowing commands that no agent can run brings up a warning", await page.waitFor(`document.querySelector(".command-warning")?.textContent.includes("No agent on the chosen teams can run commands")`));
-  writeFileSync(join(shots, "2-commands-warning.png"), await page.screenshot());
-  await start(page, "COMMANDS-RUN: measure it.");
-  const stopped = (await follow(page, "failed")).map((state) => JSON.parse(state));
+  const saveAgent = async () => {
+    await page.click($("#save-agent"));
+    must("the agent is saved, and its settings close", await page.waitFor(`!${there(".ui-side")}`));
+  };
+  const agent = async (id) => (await page.invoke("list_agents", {})).find((one) => one.id === id);
+  const setTool = async (on) => {
+    await openAgent("development");
+    await page.click(theSide("input[name=shell]"));
+    await saveAgent();
+    must(`Run commands is ${on ? "on" : "off"} for one agent`, (await agent("development")).tools.includes("shell") === on);
+  };
+  check("no warning while commands are off", await page.ev(`!${there("#commands-idle")}`));
+  await withOptions(() => page.click($(".run-options .ui-switch input")));
+  check("allowing commands that no agent can run brings up a warning", await page.waitFor(`${$("#commands-idle")}?.textContent.includes("No agent on the chosen teams can run commands") && !!${unusual("Let agents run commands")}`));
+  await shot("2-commands-warning");
+  await start("COMMANDS-RUN: measure it.");
+  const stopped = await follow("failed");
   must("the run stops at the task that needs a command", stopped.at(-1)?.run === "failed", JSON.stringify(stopped.at(-1)));
-  await openTab(page, "progress");
-  const bench = (await readRows())["c-bench"];
-  check("Progress says commands are missing and what to turn on", bench?.kind === "commands" && bench.text.includes("Agents page"), JSON.stringify(bench));
+  await openPanel(page, "tasks");
+  const bench = (await readTasks())["c-bench"];
+  check("the task says that commands are missing and where to turn them on", bench?.kind === "commands" && bench.text.includes("in AI team"), JSON.stringify(bench));
   check("no attempt was used on it", bench?.attempts === 0 && !stopped.some((state) => state.tasks.includes("Run the benchmark=running")), JSON.stringify(bench));
-  await page.type(`document.querySelector("#requirement")`, "Keep these words.");
-  await page.click(`document.querySelector(".command-warning button")`);
-  check("the warning's button leads to the agents and says how", await page.waitFor(`!!document.querySelector(".agent-card") && document.querySelector(".notice")?.textContent.includes("Run commands")`));
+  await page.type($("#requirement"), "Keep these words.");
+  await page.click($("#commands-idle button"));
+  check("the warning's button leads to the agents and says how", await page.waitFor(`${there("#allow-commands")} && ${$(".ui-note")}.textContent.includes("tick “Run commands”")`));
   await setTool(true);
-  await page.click(`document.querySelector(".rail [data-page=workspace]")`);
-  if (!(await page.waitFor(`!!document.querySelector("#requirement")`, 2_000))) await openProjectFromHome(page);
-  check("the words typed before are still there", await page.waitFor(`document.querySelector("#requirement")?.value === "Keep these words."`));
-  check("the warning is gone once an agent can run commands", await page.waitFor(`document.querySelector(".command-options .check input").checked && !document.querySelector(".command-warning")`));
-  await page.type(`document.querySelector("#requirement")`, "");
-  await page.button("Retry failed tasks");
-  const measured = (await follow(page, "completed")).map((state) => JSON.parse(state));
-  check("Retry gives the task to the agent that can run commands", measured.at(-1)?.run === "completed" && fileText("bench.md") === "100 passes\n" && (await page.invoke("run_detail", { id: (await page.invoke("list_runs", { project }))[0].id })).tasks[0].assignedAgentId === "development", JSON.stringify(measured.at(-1)));
-  await openSteps(page, "c-bench");
-  check("a command shows what it was for, what ran and what came out", await page.waitFor(`(() => { const box = document.querySelector('#panel-progress [data-task="c-bench"] .step[data-tool=Shell]'); return !!box && box.querySelector(".step-about").textContent === "Run the benchmark" && [...box.querySelectorAll("pre")].map((pre) => pre.textContent).join("|") === "npm run bench|100 passes\\nno failures"; })()`));
-  writeFileSync(join(shots, "2-command-step.png"), await page.screenshot());
-  await page.ev(`localStorage.setItem("noah.language", "th"); location.reload(); 1`);
-  await page.sleep(500);
-  await openProjectFromHome(page);
-  await openSteps(page, "c-bench");
-  check("the steps are in Thai", await page.waitFor(`document.querySelector('#panel-progress .step[data-tool=Shell] strong')?.textContent === "รันคำสั่ง"`));
-  await page.ev(`document.documentElement.dataset.theme = "dark"; 1`);
-  await page.sleep(300);
-  writeFileSync(join(shots, "2-command-step-th-dark.png"), await page.screenshot());
-  await page.ev(`localStorage.setItem("noah.language", "en"); location.reload(); 1`);
-  await page.sleep(500);
-  await openProjectFromHome(page);
-  await openTab(page, "tree");
+  await backToProject();
+  check("the words typed before are still there", await page.waitFor(`${$("#requirement")}?.value === "Keep these words."`));
+  check("the warning is gone once an agent can run commands", await page.waitFor(`!!${unusual("Let agents run commands")} && !${there("#commands-idle")}`));
+  await page.type($("#requirement"), "");
+  await page.click($("#run-retry"));
+  const measured = await follow("completed");
+  check("Retry gives the task to the agent that can run commands", measured.at(-1)?.run === "completed" && fileText("bench.md") === "100 passes\n" && (await newestRun()).tasks[0].assignedAgentId === "development", JSON.stringify(measured.at(-1)));
+  await openSteps("c-bench");
+  const command = $('#panel-tasks [data-task="c-bench"] .steps [data-tool=Shell]');
+  check("a command shows what it was for, what ran and what came out", await page.waitFor(`${command}?.querySelector(".step-about").textContent === "Run the benchmark" && [...${command}.querySelectorAll("pre")].map((box) => box.textContent).join("|") === "npm run bench|100 passes\\nno failures"`));
+  await shot("2-command-step");
   // Back to how it was, for the checks that follow.
-  await page.click(`document.querySelector(".command-options .check input")`);
-  await page.click(`document.querySelector(".rail [data-page=agents]")`);
-  await page.waitFor(`!!document.querySelector(".agent-card")`);
+  await page.click(`${unusual("Let agents run commands")}.querySelector("button")`);
+  check("its X turns commands off for the next run", await page.waitFor(`!${unusual("Let agents run commands")}`));
+  await inLanguage("th");
+  await openSteps("c-bench");
+  check("the steps are in Thai", await page.waitFor(`${command}?.querySelector("strong").textContent === "รันคำสั่ง"`));
+  await shot("2-command-step-th");
+  await inLanguage("en");
+  await openPanel(page, "tree");
+  await openPage(page, "agents");
   await setTool(false);
-  await page.click(`document.querySelector(".rail [data-page=workspace]")`);
-  if (!(await page.waitFor(`!!document.querySelector("#requirement")`, 2_000))) await openProjectFromHome(page);
+  await backToProject();
 
-  // 5. NOAH is killed while a task is working, then opened again.
-  await start(page, "CRASH-RUN: write crash.txt.");
+  // 5. The program is killed while a task is working, then opened again.
+  await start("CRASH-RUN: write crash.txt.");
   for (let i = 0; i < 100 && fileText("crash.txt") === null; i++) await page.sleep(100);
-  must("the task changed a file before NOAH was killed", fileText("crash.txt") === "crash\n");
+  must("the task changed a file before the program was killed", fileText("crash.txt") === "crash\n");
   page.close();
   close();
-  page = await launch();
-  await openProjectFromHome(page);
-  must("the cut-off run reopened", await page.waitFor(`!!document.querySelector(".run-bar")?.textContent.includes("CRASH-RUN")`, 20_000));
-  check("the cut-off run waits, paused", await page.waitFor(`document.querySelector(".run-bar .chip")?.dataset.status === "paused"`));
+  await launch();
+  await openProject();
+  must("the cut-off run reopened", await page.waitFor(`${$("#run h2")}?.title.includes("CRASH-RUN")`, 20_000));
+  check("the cut-off run waits, paused", await runIs("paused"));
   check("its half-done change was undone", fileText("crash.txt") === null);
   const recovered = git("for-each-ref", "--format=%(refname)", "refs/noah/recovered/").trim();
   check("what was found is kept in Git", recovered !== "" && git("show", `${recovered.split("\n")[0]}:crash.txt`) === "crash\n", recovered);
-  await page.button("Resume");
-  const after = (await follow(page, "completed", 40_000)).map((state) => JSON.parse(state));
-  check("resumed after the crash and completed", after.at(-1)?.run === "completed" && fileText("crash.txt") === "crash\n");
+  await page.click($("#run-resume"));
+  check("resumed after the crash and completed", (await follow("completed", 40_000)).at(-1)?.run === "completed" && fileText("crash.txt") === "crash\n");
 
   // 6. Everything else came back too. Newest first: the workflow run was the second one started.
   const RUNS = 7;
-  await openTab(page, "runs");
-  await page.waitFor(`document.querySelectorAll(".runs li").length === ${RUNS}`);
-  const runs = await page.ev(`[...document.querySelectorAll(".runs li")].map((l) => l.querySelector(".chip")?.dataset.status)`);
-  check("every run is listed as finished", runs.length === RUNS && runs.every((value) => value === "completed"), runs.join(","));
-  await page.click(`[...document.querySelectorAll(".runs li button")][${RUNS - 2}]`);
-  check("opening a run shows its tree", await page.waitFor(`document.querySelector("#tab-tree")?.getAttribute("aria-selected") === "true" && !document.querySelector("#panel-tree").hidden`));
-  check("workflow run's tree comes back", await page.waitFor(`document.querySelectorAll(".node-task").length === 3`));
-  // Instant Chat opens floating from the logo, on any page.
-  await page.click(`document.querySelector(".rail .logo-button")`);
-  check("chat comes back in the floating chat", await page.waitFor(`document.querySelectorAll("#floating-chat .chat-message").length === 2`), await page.ev(`document.querySelector(".floating-chat-about")?.textContent ?? ""`));
-  await page.ev(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); 1`);
-  check("Escape closes the floating chat", await page.waitFor(`!document.querySelector("#floating-chat")`));
-  const options = await page.ev(`[...document.querySelectorAll(".plan-picker option")].map((o) => o.textContent)`);
-  check("workflow comes back", options.includes("Workflow: Build, check, fix"));
+  await openPanel(page, "runs");
+  await page.waitFor(`${$$("#panel-runs .runs li")}.length === ${RUNS}`);
+  const runs = await page.ev(`${$$("#panel-runs .runs .status")}.map((state) => state.dataset.status)`);
+  check("every run is listed as finished", runs.length === RUNS && runs.every((value) => value === "completed"), runs.join());
+  await page.click(`${$$("#panel-runs .runs li button")}[${RUNS - 2}]`);
+  check("opening a run shows its tree", await page.waitFor(`${$("#panel-tree")}?.hidden === false && ${$("#run h2")}.title === "Write an about page." && ${$$(TASKS)}.length === 3`));
+  await page.click($("#ask-ai"));
+  check("the questions come back beside the project", await page.waitFor(`${$$(".ui-side .chat-list li")}.length === 2`));
+  await page.key("Escape");
+  check("Escape closes them", await page.waitFor(`!${there(".ui-side")}`));
+  await withOptions(async () => check("workflow comes back", await page.ev(`[...${$(".run-options select[name=plan]")}.options].some((option) => option.textContent === "Workflow: Build, check, fix")`)));
   check("no errors after reopening", page.errors.length === 0, page.errors.join(" | "));
 
   // 6b. AI accounts: a second account for Claude Code, and a backup order.
-  await page.click(`document.querySelector(".rail [data-page=accounts]")`);
-  const claudeCard = `[...document.querySelectorAll(".cli-card")].find((c) => c.querySelector("h2")?.textContent === "Claude Code")`;
-  must("claude card has its accounts", await page.waitFor(`${claudeCard}?.querySelectorAll(".account input").length === 1`));
-  await page.button("Add account", claudeCard);
-  check("a second account is added and chosen", await page.waitFor(`${claudeCard}?.querySelectorAll(".account input").length === 2 && ${claudeCard}.querySelectorAll(".account input")[1].checked`));
+  await openPage(page, "accounts");
+  const card = $(".cli[data-provider=claude_code]");
+  const accounts = `[...(${card}?.querySelectorAll(".accounts input") ?? [])]`;
+  const more = `${card}.querySelector("footer [popovertarget]")`;
+  must("an account that is alone needs no list", await page.waitFor(`!!${card} && ${accounts}.length === 0`, 20_000));
+  await page.button("Add an account", card);
+  check("a second account is added and chosen", await page.waitFor(`${accounts}.length === 2 && ${accounts}[1].checked`));
   const accountRoot = join(temp, "data", "accounts", "claude_code");
   const added = existsSync(accountRoot) ? readdirSync(accountRoot) : [];
-  check("the account has a login folder of its own", added.length === 1, added.join(","));
-  await page.click(`${claudeCard}.querySelectorAll(".account input")[0]`);
-  check(
-    "the normal login can be chosen again",
-    // The normal login cannot be removed, so its card offers no Remove button.
-    await page.waitFor(`${claudeCard}?.querySelectorAll(".account input")[0].checked && ![...${claudeCard}.querySelectorAll(".cli-actions button")].some((b) => b.textContent === "Remove account")`),
-    await page.ev(`JSON.stringify({ checked: [...${claudeCard}.querySelectorAll(".account input")].map((i) => i.checked), notice: document.querySelector(".notice")?.textContent ?? "" })`),
-  );
-  await page.click(`${claudeCard}.querySelectorAll(".account input")[1]`);
-  must("the added account is chosen", await page.waitFor(`${claudeCard}?.querySelectorAll(".account input")[1]?.checked`));
-  await page.button("Remove account", claudeCard);
-  must("removing asks first", await page.waitFor(`document.querySelector("dialog[open]")?.textContent.includes("not affected")`));
-  await page.button("Remove account", `document.querySelector("dialog[open]")`);
-  check("the account and its login folder are removed", await page.waitFor(`${claudeCard}?.querySelectorAll(".account input").length === 1`) && readdirSync(accountRoot).length === 0);
-  await page.button("Codex", `document.querySelector(".backup-order")`);
-  await page.button("Save", `document.querySelector(".backup-order")`);
-  check("backup order saved", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("Backup order saved")`));
-  const order = await page.invoke("get_backup_order");
-  check("backup order kept", JSON.stringify(order) === JSON.stringify([{ providerId: "codex_cli", modelId: "auto" }]), JSON.stringify(order));
-  writeFileSync(join(shots, "4-accounts.png"), await page.screenshot());
+  check("the account has a login folder of its own", added.length === 1, added.join());
+  await page.click(`${accounts}[0]`);
+  must("the normal login can be chosen again", await page.waitFor(`${accounts}[0]?.checked`), await toasts(page));
+  await page.click(more);
+  check("the normal login cannot be removed", await page.waitFor(`${there(".ui-popover[data-open] [data-item=sign-in]")} && !${there(".ui-popover[data-open] [data-item=remove]")}`));
+  await page.key("Escape");
+  await page.click(`${accounts}[1]`);
+  must("the added account is chosen", await page.waitFor(`${accounts}[1]?.checked`));
+  await pickItem(page, more, "remove");
+  must("removing asks first", await page.waitFor(`${$("dialog[open]")}?.textContent.includes("Nothing happens to the account itself")`));
+  await page.click(YES);
+  check("the account and its login folder are removed", (await page.waitFor(`!!${card} && ${accounts}.length === 0`)) && readdirSync(accountRoot).length === 0);
+  await page.button("Add Codex");
+  const order = `${$$("#backup-order li")}.length`;
+  check("a CLI that stands in is kept at once", await page.waitFor(`${order} === 1 && window.__TAURI_INTERNALS__.invoke("get_backup_order").then((kept) => JSON.stringify(kept) === ${quote(JSON.stringify([{ providerId: "codex_cli", modelId: "auto" }]))})`), JSON.stringify(await page.invoke("get_backup_order")));
+  await shot("4-accounts");
   check("no errors on the accounts", page.errors.length === 0, page.errors.join(" | "));
 
   // 6c. Project memory, kept per project.
-  await page.click(`document.querySelector(".rail [data-page=workspace]")`);
-  await openProjectFromHome(page);
-  await openTab(page, "memory");
-  must("memory editor shown", await page.waitFor(`document.querySelector("#project-memory") !== null`));
-  await page.type(`document.querySelector("#project-memory")`, "Prices are in baht.");
-  await openTab(page, "tree");
-  await openTab(page, "memory");
-  check("unsaved notes survive a look at another tab", await page.ev(`document.querySelector("#project-memory").value === "Prices are in baht."`));
-  await page.button("Save", `document.querySelector(".memory")`);
-  check("project memory saved", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("Project memory saved")`));
-  writeFileSync(join(shots, "5-memory.png"), await page.screenshot());
+  await backToProject();
+  await openPanel(page, "memory");
+  must("memory editor shown", await page.waitFor(there("#project-memory")));
+  await page.type($("#project-memory"), "Prices are in baht.");
+  await openPanel(page, "tree");
+  await openPanel(page, "memory");
+  check("unsaved notes survive a look at another page", await page.ev(`${$("#project-memory")}.value === "Prices are in baht."`));
+  await page.click($(".memory [type=submit]"));
+  check("project memory saved", await told(page, "Project memory saved"), await toasts(page));
+  await shot("5-memory");
 
   // 6d. Git: only the chosen file is committed, in the name Git knows, and nothing else of the project moves.
   git("config", "user.name", "Lemon Owner");
   git("config", "user.email", "owner@example.invalid");
   writeFileSync(join(project, "index.html"), "<h1>Lemon Stand</h1>\n<p>Fresh lemonade every day.</p>\n");
-  const others = git("status", "--porcelain").split("\n").filter((line) => line && !line.includes("index.html")).join("\n");
-  await openTab(page, "git");
-  must("the Git tab lists what changed", await page.waitFor(`[...document.querySelectorAll(".git-files li")].some((l) => l.textContent.includes("index.html"))`));
-  await page.click(`[...document.querySelectorAll(".git-files li button")].find((b) => b.textContent === "index.html")`);
-  check("a file shows how it changed", await page.waitFor(`document.querySelector(".git-change [data-sign=add]")?.textContent.includes("every day") && document.querySelector(".git-change [data-sign=remove]")?.textContent.includes("every weekend")`));
-  await page.click(`document.querySelector(".git-files > .check input")`);
-  check("a commit needs a file", await page.ev(`document.querySelectorAll(".git-files li input:checked").length === 0 || (document.querySelector(".git-files > .check input").click(), document.querySelectorAll(".git-files li input:checked").length === 0)`));
-  await page.click(`[...document.querySelectorAll(".git-files li")].find((l) => l.textContent.includes("index.html")).querySelector("input")`);
-  await page.type(`document.querySelector("#commit-message")`, "docs: open every day");
-  writeFileSync(join(shots, "5-git.png"), await page.screenshot());
-  await page.click(`document.querySelector(".git-commit button[type=submit]")`);
-  check("the commit is said", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("Committed in lemon-stand. Files: 1")`));
+  const untouched = git("status", "--porcelain").split("\n").filter((line) => line && !line.includes("index.html")).join("\n");
+  await openPanel(page, "files");
+  const file = $('#git-files li[data-file="index.html"]');
+  must("the page lists what changed", await page.waitFor(`!!${file}`));
+  await page.click(`${file}.querySelector("button")`);
+  check("a file shows how it changed", await page.waitFor(`${$("#git-change [data-sign=add]")}?.textContent.includes("every day") && ${$("#git-change [data-sign=remove]")}?.textContent.includes("every weekend")`));
+  await page.type($("#commit-message"), "docs: open every day");
+  const commitButton = $("#git-commit [type=submit]");
+  check("every file is chosen at first", await page.ev(`!${commitButton}.disabled && ${$("#git-all")}.checked`));
+  await page.click($("#git-all"));
+  check("a commit needs a file", await page.waitFor(`${commitButton}.disabled && ${$$("#git-files input:checked")}.length === 0`));
+  await page.click(`${file}.querySelector("input")`);
+  await page.waitFor(`!${commitButton}.disabled`);
+  await shot("5-git");
+  await page.click(commitButton);
+  check("the commit is said", await told(page, "Committed in lemon-stand. Files: 1"), await toasts(page));
   const commit = git("log", "-1", "--format=%an|%s", "--name-only").trim().split(/\n+/);
   check("only the chosen file is in it, in the user's own name", commit.join() === "Lemon Owner|docs: open every day,index.html", commit.join());
-  check("the other changes are still there, unchosen", git("status", "--porcelain").trim() === others.trim());
+  check("the other changes are still there, unchosen", git("status", "--porcelain").trim() === untouched.trim());
 
-  // 6e. My PCs: off, with no key and no open port, until the user makes a key.
+  // 6e. My PCs: nothing is connected or shared until Cast connects them.
   await openPage(page, "pcs");
-  check("the page says that Cast is needed", await page.waitFor(`!!document.querySelector("[data-cast=missing]") && !document.querySelector("#pcs-far")`));
+  check("the page says that Cast is needed", await page.waitFor(`${there("#pcs[data-cast=missing]")} && !${there("#pcs-mine")}`));
   const pcs = await page.invoke("pcs");
   check("nothing is connected or shared before that", pcs.cast === "missing" && pcs.linked.length === 0 && (await page.invoke("shared_projects")).length === 0, JSON.stringify(pcs));
-  writeFileSync(join(shots, "5-pcs.png"), await page.screenshot());
-  await page.click(`document.querySelector(".rail [data-page=agents]")`);
-  await page.sleep(800);
-  writeFileSync(join(shots, "6-agents.png"), await page.screenshot());
-  // Agents are cards, like staff, and the model of one is chosen from a list, not typed.
-  check("every agent is a card, the Orchestrator is one pinned card, and no card carries an Easy/Medium/Hard tag", await page.ev(`document.querySelectorAll(".agent-card[data-agent]").length === 15 && document.querySelectorAll(".agent-card[data-orchestrator]").length === 1 && [...document.querySelectorAll(".agent-card .tag")].every((tag) => !["Easy", "Medium", "Hard"].includes(tag.textContent))`));
-  check("the cards have no switch; turning an agent off is in its settings", await page.ev(`!document.querySelector(".agent-card .switch") && !document.querySelector(".agent-card-foot")`));
-  // Several agents are picked by dragging a box over their cards, then acted on together.
-  const spot = await page.ev(`(() => { const rects = [...document.querySelectorAll(".agent-card[data-agent]")].slice(0, 4).map((card) => card.getBoundingClientRect()); const first = rects[0]; return { x0: Math.round(first.left - 7), y0: Math.round(first.top - 7), x1: Math.round(Math.max(...rects.map((r) => r.right)) - 10), y1: Math.round(Math.max(...rects.map((r) => r.bottom)) - 10) }; })()`);
+  await shot("5-pcs");
+
+  // 6f. The agents: rows like a list of staff, one opened beside it, several picked and changed together.
+  const agents = $$(".agents li[data-id]");
+  const chosen = `${$$(".agents li[data-chosen]")}.map((row) => row.dataset.id)`;
+  const bar = $(".ui-several");
+  await openPage(page, "agents");
+  check("the page of the AI team has three sides, and every agent under the Orchestrator", await page.waitFor(`${$$(".toolbar .ui-choice input")}.length === 3 && ${agents}.length === 15 && ${there("#open-lead")}`));
+  check("no agent is called easy, medium or hard", await page.ev(`${agents}.every((row) => !/\\b(Easy|Medium|Hard)\\b/.test(row.textContent))`));
+  await shot("6-agents");
+  const spot = await page.ev(`(() => { const rows = ${agents}.slice(0, 4).map((row) => row.getBoundingClientRect()); return { x0: rows[0].left + 40, y0: rows[0].top + 4, x1: rows[0].right - 60, y1: rows[3].bottom - 10 }; })()`);
+  const picked = await page.ev(`${agents}.slice(0, 4).map((row) => row.dataset.id)`);
   await page.drag(spot.x0, spot.y0, spot.x1, spot.y1);
-  check("a box dragged over the cards picks exactly the cards it touches, at least four", await page.waitFor(`(() => { const box = { l: ${Math.min(spot.x0, spot.x1)}, r: ${Math.max(spot.x0, spot.x1)}, t: ${Math.min(spot.y0, spot.y1)}, b: ${Math.max(spot.y0, spot.y1)} }; const touched = [...document.querySelectorAll(".agent-card[data-agent]")].filter((card) => { const c = card.getBoundingClientRect(); return c.left < box.r && c.right > box.l && c.top < box.b && c.bottom > box.t; }).map((card) => card.dataset.agent).sort().join(); const picked = [...document.querySelectorAll(".agent-card[data-picked]")].map((card) => card.dataset.agent).sort().join(); return picked.split(",").length >= 4 && picked === touched && !!document.querySelector(".bulk-bar"); })()`), JSON.stringify(spot) + " picked " + await page.ev(`document.querySelectorAll(".agent-card[data-picked]").length`));
-  check("dragging did not open an agent", await page.ev(`!document.querySelector(".editor")`));
-  const pickedIds = await page.ev(`[...document.querySelectorAll(".agent-card[data-picked]")].map((card) => card.dataset.agent)`);
+  check("a box dragged over the rows picks exactly those it touches", await page.waitFor(`${chosen}.join() === ${quote(picked.join())} && !!${bar}`), await page.ev(`${chosen}.join()`));
+  check("dragging did not open an agent", await page.ev(`!${there(".ui-side")}`));
   // The picked agents are edited together: only the changed fields are written.
-  await page.click(`document.querySelector(".bulk-bar .button-primary")`);
-  must("the bulk editor opens for the picked agents", await page.waitFor(`!!document.querySelector(".bulk-editor") && document.querySelector("#bulk-title").textContent.includes("${pickedIds.length}")`));
-  await page.ev(`(() => { const s = document.querySelectorAll(".bulk-editor .bulk-tools select")[2]; s.value = "on"; s.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
-  await page.type(`document.querySelector(".bulk-editor input[type=number]")`, "45");
-  await page.click(`document.querySelector(".bulk-editor button[type=submit]")`);
-  check("saving the bulk edit reports every picked agent", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("Saved ${pickedIds.length} agents")`));
+  await page.click($("#edit-chosen"));
+  must("one editor opens for all that are picked", await page.waitFor(`${theSide("h2")}?.textContent.includes("${picked.length}")`));
+  await page.type(theSide("select[name=shell]"), "on");
+  await page.type(theSide("input[name=minutes]"), "45");
+  await page.click($("#save-chosen"));
+  check("saving reports every picked agent", await told(page, `Saved ${picked.length} agents`), await toasts(page));
   {
-    const after = await page.invoke("list_agents", {});
-    const mine = after.filter((agent) => pickedIds.includes(agent.id));
-    const others = after.filter((agent) => !pickedIds.includes(agent.id));
-    check("each picked agent got Run commands and the new time limit, and kept its own name and role", mine.length === pickedIds.length && mine.every((agent) => agent.tools.includes("shell") && agent.timeoutMs === 45 * 60_000 && agent.name !== "" && agent.specialty !== ""));
-    check("agents that were not picked did not change", others.every((agent) => !agent.tools.includes("shell") && agent.timeoutMs !== 45 * 60_000));
+    const now = await page.invoke("list_agents", {});
+    const mine = now.filter((one) => picked.includes(one.id));
+    check("each picked agent got Run commands and the new time limit, and kept its own name and role", mine.length === picked.length && mine.every((one) => one.tools.includes("shell") && one.timeoutMs === 45 * 60_000 && one.name !== "" && one.specialty !== ""));
+    check("agents that were not picked did not change", now.filter((one) => !picked.includes(one.id)).every((one) => !one.tools.includes("shell") && one.timeoutMs !== 45 * 60_000));
   }
-  await page.button("Turn off", `document.querySelector(".bulk-bar")`);
-  check("Turn off switches every picked agent off", await page.waitFor(`document.querySelectorAll(".agent-card[data-disabled]").length === ${pickedIds.length}`) && (await page.invoke("list_agents", {})).filter((agent) => !agent.enabled).length === pickedIds.length);
-  await page.button("Turn on", `document.querySelector(".bulk-bar")`);
-  check("Turn on switches them back", await page.waitFor(`document.querySelectorAll(".agent-card[data-disabled]").length === 0`));
-  await page.ev(`(() => { const select = document.querySelector(".bulk-team select"); select.value = "e2e-web"; select.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
-  check("Add to team puts all picked agents in the team", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("to Web")`) && pickedIds.every((id) => (id === "text-processing" || id === "development") || true) && (await page.invoke("list_teams", {})).find((team) => team.id === "e2e-web").levels.flatMap((level) => level.agentIds).length >= pickedIds.length);
-  await page.ev(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); 1`);
-  check("Escape clears the picked agents", await page.waitFor(`document.querySelectorAll(".agent-card[data-picked]").length === 0 && !document.querySelector(".bulk-bar")`));
+  const off = `${$$(".agents li[data-id][data-off]")}.length`;
+  await page.waitFor(`!!${bar}`);
+  await page.button("Switch off", bar);
+  check("Switch off switches every picked agent off", (await page.waitFor(`${off} === ${picked.length}`)) && (await page.invoke("list_agents", {})).filter((one) => !one.enabled).length === picked.length);
+  await page.button("Switch on", bar);
+  check("Switch on switches them back", await page.waitFor(`${off} === 0`));
+  await pickItem(page, $("#add-to-team"), "e2e-web");
+  const webTeam = async () => (await page.invoke("list_teams", {})).find((team) => team.id === "e2e-web").levels.flatMap((level) => level.agentIds);
+  check("Add to team puts all picked agents in the team", (await told(page, "to Web")) && picked.every((id, _, all) => all.length === 4 && id !== "") && (await webTeam()).filter((id) => picked.includes(id)).length === picked.length, await toasts(page));
+  await page.key("Escape");
+  check("Escape lets go of the picked agents", await page.waitFor(`${chosen}.length === 0 && !${bar}`));
+  const press = (id, ctrlKey = false) => page.ev(`${agentRow(id)}.querySelector(".agent").dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: ${ctrlKey} })); 1`);
+  await press(picked[0], true);
+  check("Ctrl+click picks an agent and does not open it", await page.waitFor(`${chosen}.join() === ${quote(picked[0])} && !${there(".ui-side")}`));
+  await press(picked[1]);
+  check("with one picked, a click on another picks that too", await page.waitFor(`${chosen}.length === 2 && !${there(".ui-side")}`));
+  {
+    const edge = await page.ev(`(() => { const box = ${$(".ui-main")}.getBoundingClientRect(); return [box.left + 8, box.top + 500]; })()`);
+    await page.drag(...edge, ...edge);
+    check("a click on empty ground lets go of them all", await page.waitFor(`${chosen}.length === 0`));
+  }
   // An agent can use whatever CLI and model the Orchestrator has.
-  {
-    const card = `document.querySelector('.agent-card[data-agent="planning"]')`;
-    const cliSelect = `[...document.querySelectorAll(".editor select")].find((select) => [...select.options].some((option) => option.value === "orchestrator"))`;
-    const pickCli = async (value) => {
-      await page.click(`${card}.querySelector(".agent-card-main")`);
-      must("the agent's CLI list offers the Orchestrator's", await page.waitFor(`!!${cliSelect}`));
-      await page.ev(`(() => { const select = ${cliSelect}; select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
-    };
-    await pickCli("orchestrator");
-    check("following hides the agent's own model and says what is used now", await page.waitFor(`![...document.querySelectorAll(".editor .form-row > label")].some((label) => label.textContent === "Model") && document.querySelector(".editor").textContent.includes("Now Claude Code")`));
-    writeFileSync(join(shots, "6-follow.png"), await page.screenshot());
-    await page.button("Save", `document.querySelector(".editor")`);
-    check("the card says it follows the Orchestrator", await page.waitFor(`${card}.textContent.includes("Same as the Orchestrator")`) && (await page.invoke("list_agents", {})).find((agent) => agent.id === "planning").followOrchestrator === true);
-    await pickCli("claude_code");
-    await page.button("Save", `document.querySelector(".editor")`);
-    check("picking a CLI again ends it", await page.waitFor(`!${card}.textContent.includes("Same as the Orchestrator")`));
-    await page.click(`document.querySelector(".editor .editor-head .icon-button")`);
-    await page.waitFor(`!document.querySelector(".editor")`);
-  }
-  // With an editor open, picking several turns the panel into the one for many; a plain click then picks or lets go.
-  {
-    const ctrlClick = (index) => page.ev(`document.querySelectorAll(".agent-card[data-agent] .agent-card-main")[${index}].dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })); 1`);
-    await page.click(`document.querySelectorAll(".agent-card[data-agent] .agent-card-main")[0]`);
-    must("one agent's editor opens", await page.waitFor(`!!document.querySelector(".editor:not(.bulk-editor)")`));
-    await ctrlClick(1);
-    check("one picked agent leaves the single editor open", await page.ev(`!!document.querySelector(".editor:not(.bulk-editor)") && !document.querySelector(".bulk-editor")`));
-    await ctrlClick(2);
-    check("picking a second turns the editor into the one for many", await page.waitFor(`!!document.querySelector(".bulk-editor") && !document.querySelector(".editor:not(.bulk-editor)") && document.querySelector("#bulk-title").textContent.includes("2")`));
-    await ctrlClick(3);
-    check("picking another keeps the panel and counts it", await page.waitFor(`document.querySelector("#bulk-title")?.textContent.includes("3")`));
-    await page.click(`document.querySelectorAll(".agent-card[data-agent] .agent-card-main")[3]`);
-    check("with agents picked, a plain click on one lets go of all of them and opens nothing", await page.waitFor(`document.querySelectorAll(".agent-card[data-picked]").length === 0 && !document.querySelector(".bulk-editor") && !document.querySelector(".editor")`));
-    await ctrlClick(0);
-    await ctrlClick(1);
-    await page.ev(`document.querySelector(".agent-zone").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 3, clientY: 3 })); window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true })); 1`);
-    check("a click on empty space also lets go of every pick", await page.waitFor(`document.querySelectorAll(".agent-card[data-picked]").length === 0`));
-  }
+  await openAgent("planning");
+  await page.type(theSide("select[name=cli]"), "orchestrator");
+  check("following hides the agent's own model and says what is used now", await page.waitFor(`!${there(".ui-side select[name=model]")} && ${$(".ui-side")}.textContent.includes("Now Claude Code")`));
+  await shot("6-follow");
+  await saveAgent();
+  check("the row says that it follows the Orchestrator", (await page.waitFor(`${agentRow("planning")}.textContent.includes("Same as the Orchestrator")`)) && (await agent("planning")).followOrchestrator === true);
+  await openAgent("planning");
+  await page.type(theSide("select[name=cli]"), "claude_code");
+  await saveAgent();
+  check("picking a CLI again ends it", await page.waitFor(`!${agentRow("planning")}.textContent.includes("Same as the Orchestrator")`));
+  // What was typed is not lost without a word.
+  const role = theSide("input[name=role]");
+  await openAgent("planning");
+  check("a role is picked from a list or typed", await page.ev(`${role}.list.options.length >= 50`));
+  await page.type(role, "zz-my-own-role");
+  await page.key("Escape");
+  must("leaving what is not saved asks first", await page.waitFor(`!!${YES}`));
+  await page.key("Escape");
+  check("Escape there goes back to what was typed", (await page.waitFor(`!${there("dialog[open]")}`)) && (await page.ev(`${role}.value === "zz-my-own-role"`)));
+  await saveAgent();
+  check("a role of one's own is kept", (await agent("planning")).specialty === "zz-my-own-role");
+  await openAgent("planning");
+  await page.type(role, "Not this");
+  await page.key("Escape");
+  await page.waitFor(`!!${YES}`);
+  await page.click(YES);
+  check("leaving without saving changes nothing", (await page.waitFor(`!${there(".ui-side")}`)) && (await agent("planning")).specialty === "zz-my-own-role");
+  await openAgent("development");
+  check("the settings of an agent name what it can do once, and drop effort, memory and levels", await page.ev(`(() => { const names = ${$$(".ui-side :is(label, legend)")}.map((name) => name.textContent); return ${there(".ui-side textarea[name=skill]")} && ${there(".ui-side select[name=model]")} && !names.some((name) => ["Specialty", "Description", "Goal", "Reasoning effort", "Level"].includes(name)); })()`));
+  await page.click(theSide(".named [popovertarget]"));
+  check("many icons are there to pick from", await page.waitFor(`${$$(".icons button")}.length >= 200`));
+  await page.click($(".icons button[title=rocket]"));
+  await saveAgent();
+  check("the agent keeps the icon it was given", await page.waitFor(`!!${agentRow("development")}.querySelector("svg.lucide-rocket")`));
+  check("a shipped agent has its own icon from the start", (await page.invoke("list_agents", {})).filter((one) => one.builtIn && one.icon !== "").length >= 15);
+  check("there is no Leader agent", (await agent("leader")) === undefined);
+  await page.click(`${agentRow("development")}.querySelector(".ui-switch input")`);
+  check("the switch in its row takes an agent off work", (await page.waitFor(`${agentRow("development")}.hasAttribute("data-off")`)) && (await agent("development")).enabled === false);
+  await page.click(`${agentRow("development")}.querySelector(".ui-switch input")`);
+  check("and brings it back", (await page.waitFor(`!${agentRow("development")}.hasAttribute("data-off")`)) && (await agent("development")).enabled === true);
+  // Search, filter, sort and group.
+  const search = $(".toolbar input[type=search]");
+  await page.type(search, "zzzz-nothing");
+  check("a search with no match says so", await page.waitFor(`${agents}.length === 0 && ${there(".ui-empty")}`));
+  await page.type(search, "");
+  check("emptying the search brings every agent back", await page.waitFor(`${agents}.length === 15`));
+  await page.click($("#agents-more"));
+  must("the view can be changed", await page.waitFor(there(".run-options select[name=sort]")));
+  await page.type($(".run-options select[name=sort]"), "name-desc");
+  check("sorting Z–A puts the last name first", await page.waitFor(`(() => { const names = ${$$(".agents li[data-id] .agent-who b")}.map((name) => name.textContent); return names.length === 15 && names.every((name, at) => at === 0 || names[at - 1].localeCompare(name) >= 0); })()`));
+  await page.type($(".run-options select[name=group]"), "cli");
+  check("grouping shows headings with counts", await page.waitFor(`${$$(".ui-section h2 small")}.reduce((sum, count) => sum + Number(count.textContent), 0) === 15`));
+  await page.click(`${$$(".run-options .ui-choice:first-child input")}[2]`);
+  check("the filter for those switched off finds none, and counts what is not as usual", await page.waitFor(`${agents}.length === 0 && ${$("#agents-more .ui-count")}?.textContent === "3"`));
+  await page.button("Back to the usual", $(".run-options"));
+  check("one press puts the view back", await page.waitFor(`${agents}.length === 15 && !${there("#agents-more .ui-count")}`));
+  await page.key("Escape");
+  // The Orchestrator is over the list: it cannot be deleted, switched off or picked, and only its CLI, model and limits change.
+  check("the Orchestrator has no switch and cannot be picked", await page.ev(`!${there("[data-lead] .ui-switch")} && !${there("[data-lead] .ui-pick")}`));
+  await page.click($("#open-lead"));
+  check("its settings have no Delete, no role and no switch", await page.waitFor(`${there(".ui-side #save-agent")} && !${there("#delete-agent")} && !${role} && !${there(".ui-side .ui-switch")}`));
+  await page.type(theSide("select[name=cli]"), "codex_cli");
+  await saveAgent();
+  check("the Orchestrator's CLI is saved", (await page.invoke("get_orchestrator", {})).providerId === "codex_cli");
   // Scrolling while dragging keeps what was picked above: the box grows with the list.
   {
-    for (let i = 0; i < 30; i += 1) {
-      const base = (await page.invoke("list_agents", {}))[0];
-      await page.invoke("save_agent", { agent: { ...base, id: `scroll-${i}`, name: `Scroll ${String(i).padStart(2, "0")}`, builtIn: false }, create: true });
-    }
-    await page.ev(`location.reload(); 1`);
-    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000);
-    await page.click(`document.querySelector(".rail [data-page=agents]")`);
-    must("the long list scrolls", await page.waitFor(`(() => { const m = document.querySelector(".page-main"); return document.querySelectorAll(".agent-card[data-agent]").length >= 45 && m.scrollHeight > m.clientHeight + 200; })()`));
-    const geo = await page.ev(`(() => { const m = document.querySelector(".page-main").getBoundingClientRect(); const c = document.querySelector(".agent-card[data-agent]").getBoundingClientRect(); return { x0: Math.round(c.left + 40), y0: Math.round(c.top + 4), x1: Math.round(c.left + 60), y1: Math.round(m.bottom - 12) }; })()`);
-    const mouse = (type, x, y, buttons) => page.send("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" && !buttons ? "none" : "left", buttons, clickCount: type === "mouseMoved" ? 0 : 1 });
-    await mouse("mouseMoved", geo.x0, geo.y0, 0);
-    await mouse("mousePressed", geo.x0, geo.y0, 1);
-    for (let step = 1; step <= 6; step += 1) await mouse("mouseMoved", geo.x0 + ((geo.x1 - geo.x0) * step) / 6, geo.y0 + ((geo.y1 - geo.y0) * step) / 6, 1);
+    const [base] = await page.invoke("list_agents", {});
+    for (let i = 0; i < 30; i += 1) await page.invoke("save_agent", { agent: { ...base, id: `scroll-${i}`, name: `Scroll ${String(i).padStart(2, "0")}`, builtIn: false }, create: true });
+    await reload();
+    await openPage(page, "agents");
+    const main = $(".ui-main");
+    must("the long list scrolls", await page.waitFor(`${agents}.length >= 45 && ${main}.scrollHeight > ${main}.clientHeight + 200`));
+    const from = await page.ev(`(() => { const row = ${agents}[0].getBoundingClientRect(); return [row.left + 40, row.top + 4, row.left + 300, ${main}.getBoundingClientRect().bottom - 12]; })()`);
     // The pointer rests at the bottom edge: the list scrolls by itself while the box keeps growing.
-    await page.waitFor(`document.querySelector(".page-main").scrollTop > 300`, 8_000);
-    await page.sleep(300);
-    await mouse("mouseReleased", geo.x1, geo.y1, 0);
-    const result = await page.ev(`(() => { const m = document.querySelector(".page-main"); const all = [...document.querySelectorAll(".agent-card[data-agent]")]; const first = all[0]; const picked = all.filter((c) => c.hasAttribute("data-picked")).length; return JSON.stringify({ scrolled: m.scrollTop, firstPicked: first.hasAttribute("data-picked"), picked, aboveView: all.filter((c) => c.getBoundingClientRect().bottom < m.getBoundingClientRect().top && c.hasAttribute("data-picked")).length }); })()`);
-    const seen = JSON.parse(result);
-    check("what the box already held above stays picked after the list scrolled", seen.scrolled > 300 && seen.firstPicked && seen.aboveView >= 3 && seen.picked > seen.aboveView, result);
-    await page.ev(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); 1`);
+    await page.drag(...from, async () => {
+      await page.waitFor(`${main}.scrollTop > 300`, 8_000);
+      await page.sleep(300);
+    });
+    const held = await page.ev(`(() => { const rows = ${agents}; const top = ${main}.getBoundingClientRect().top; const on = (row) => row.hasAttribute("data-chosen"); return { scrolled: ${main}.scrollTop, first: on(rows[0]), picked: rows.filter(on).length, above: rows.filter((row) => on(row) && row.getBoundingClientRect().bottom < top).length }; })()`);
+    check("what the box already held above stays picked after the list scrolled", held.scrolled > 300 && held.first && held.above >= 3 && held.picked > held.above, JSON.stringify(held));
+    await page.key("Escape");
     for (let i = 0; i < 30; i += 1) await page.invoke("delete_agent", { id: `scroll-${i}` });
-    await page.ev(`location.reload(); 1`);
-    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000);
-    await page.click(`document.querySelector(".rail [data-page=agents]")`);
-    must("the extra agents are gone again", await page.waitFor(`document.querySelectorAll(".agent-card[data-agent]").length === 15`));
+    await reload();
+    await openPage(page, "agents");
+    must("the extra agents are gone again", await page.waitFor(`${agents}.length === 15`));
   }
-  await page.click(`document.querySelectorAll(".agent-card[data-agent] .agent-card-main")[0]`);
-  check("the model is picked from a list", await page.waitFor(`[...document.querySelectorAll(".editor .form-row")].some((row) => row.textContent.startsWith("Model") && row.querySelector("select"))`));
-  check("the old Specialty field is now a Role with listed choices", await page.ev(`(() => { const row = [...document.querySelectorAll(".editor .form-row")].find((r) => r.textContent.startsWith("Role")); return row?.querySelectorAll(".ui-suggest .ui-select-option").length >= 50 && !document.body.textContent.includes("Specialty"); })()`));
-  check("the editor merges description and goal into one Skill and drops reasoning effort, memory and takes-work", await page.ev(`(() => { const labels = [...document.querySelectorAll(".editor .form-row > label, .editor .form-row > legend")].map((l) => l.textContent); return labels.includes("Skill") && !labels.some((l) => ["Description", "Goal", "Reasoning effort"].includes(l)) && !/Include project memory|Takes work/.test(document.querySelector(".editor").textContent); })()`));
-  await page.click(`document.querySelector(".editor .icon-pick-button")`);
-  check("the icon picker offers many icons", await page.waitFor(`document.querySelectorAll(".editor .icon-grid button").length >= 200`));
-  await page.click(`document.querySelector(".editor .icon-grid button[title=rocket]")`);
-  await page.button("Save", `document.querySelector(".editor")`);
-  check("the agent keeps the icon it was given", await page.waitFor(`document.querySelector(".agent-card[data-selected] .agent-avatar svg.lucide-rocket") !== null`));
-  check("a shipped agent has its own icon from the start", (await page.invoke("list_agents", {})).filter((agent) => agent.builtIn && agent.icon !== "").length >= 15);
-  check("the editor has no Level field", await page.ev(`![...document.querySelectorAll(".editor .form-row > label")].some((l) => l.textContent === "Level")`));
-  check("there is no Leader agent", !(await page.invoke("list_agents", {})).some((agent) => agent.id === "leader"));
-  check("the sidebar lists Agents, Teams and Workflows as pages of their own", await page.ev(`["agents", "teams", "workflows"].every((name) => !!document.querySelector(".rail [data-page=" + name + "]"))`));
-  // Tokens: what a CLI used in a terminal is counted from its log, and nothing it wrote is shown.
+
+  // 6g. Usage: what a CLI used in a terminal is counted from its log, and nothing it wrote is shown.
   await openPage(page, "tokens");
-  check("the Usage page counts the answer in the log of Claude Code", await page.waitFor(`/^1[.,]25\\d?k$|^1,250$/i.test(document.querySelector(".token-sums dd")?.textContent ?? "") && document.querySelector(".tokens-page").textContent.includes("claude-e2e")`, 20_000), await page.ev(`document.querySelector(".token-sums")?.textContent ?? document.querySelector(".tokens-page")?.textContent`));
-  check("the Usage page names the folder and shows no words of the answer", await page.ev(`document.querySelector(".token-folders").textContent.includes("shop") && !document.body.textContent.includes("kept to itself")`));
-  check("the Usage page shows how much of the account's limits is used", await page.waitFor(`document.querySelectorAll(".quotas li").length === 1 && !!document.querySelector(".quotas .usage")`, 20_000), await page.ev(`document.querySelector(".tokens-page section")?.textContent ?? ""`));
-  writeFileSync(join(shots, "tokens.png"), await page.screenshot());
-  await page.click(`document.querySelector(".rail [data-page=workspace]")`);
-  await openProjectFromHome(page);
-  await openTab(page, "usage");
-  check("a project says what its own work used", await page.waitFor(`document.querySelectorAll("#panel-usage .work-usage tbody tr").length > 0 || !!document.querySelector("#panel-usage [role=status] h2")`), await page.ev(`document.querySelector("#panel-usage")?.textContent ?? ""`));
-  writeFileSync(join(shots, "usage-project.png"), await page.screenshot());
-  await page.click(`document.querySelector(".token-about button")`);
-  await page.click(`document.querySelector("#back-to-project")`);
-  check("another page leads back to the project's page that was open", await page.waitFor(`document.querySelector("#view-usage")?.getAttribute("aria-current") === "page"`));
-  // Teams: a team of the user's own can be made, saved and deleted.
-  await openPage(page, "teams");
-  check("a long team scrolls so its last level can be reached above the window's bottom edge",
-    await (async () => {
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 1500, height: 380, deviceScaleFactor: 1, mobile: false });
-      const ok = await page.waitFor(`(() => { const main = document.querySelector(".page-main"); main.scrollTop = main.scrollHeight; const last = [...document.querySelectorAll(".add-level")].pop(); return !!last && main.scrollHeight > main.clientHeight && last.getBoundingClientRect().bottom <= window.innerHeight; })()`);
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 1500, height: 940, deviceScaleFactor: 1, mobile: false });
-      return ok;
-    })());
-  // At a display scale of 125% a fraction of a pixel must not bring up a horizontal scroll bar.
+  check("the Usage page counts the answer in the log of Claude Code", await page.waitFor(`/^1[.,]25\\d?k$|^1,250$/i.test(${$(".ui-main > .ui-page > .ui-stats dd")}?.textContent ?? "") && ${$(".ui-main")}.textContent.includes("claude-e2e")`, 20_000), await page.ev(`${$(".ui-stats")}?.textContent ?? ${$(".ui-main")}.textContent`));
+  check("the Usage page names the folder and shows no words of the answer", await page.ev(`${$$(".ui-main th span")}.some((name) => name.textContent === "shop") && !document.body.textContent.includes("kept to itself")`));
+  check("the Usage page shows how much of the account's limits is used", await page.waitFor(`${$$(".quotas > li")}.length === 1 && ${there(".quotas .limits")}`, 20_000));
+  await shot("6-usage");
+  await goHome();
+  await openProject();
+  await openPanel(page, "usage");
+  check("a project says what its own work used", await page.waitFor(`${there("#panel-usage .work-usage tbody tr")} || ${there("#panel-usage .ui-empty")}`));
+  await shot("6-usage-project");
+  await page.button("Usage of every CLI");
+  await page.waitFor(there("#back-to-project"));
+  await backToProject();
+  check("another page leads back to the project's page that was open", await page.waitFor(`${$(".ui-nav [data-to=usage]")}.getAttribute("aria-current") === "page"`));
+
+  // 6h. Teams: one of the user's own can be made, saved, switched off and deleted.
+  await openPage(page, "agents");
+  await side(1);
+  const teamRow = (id) => $(`.agents li[data-team="${id}"]`);
+  check("no team ships with AI Workspace", !(await page.invoke("list_teams", {})).some((team) => team.builtIn));
+  // At a display scale of 125% a fraction of a pixel must not cut anything off.
   {
-    const bars = [];
-    for (const width of [866, 1024, 1280]) {
-      await page.send("Emulation.setDeviceMetricsOverride", { width, height: 600, deviceScaleFactor: 1.25, mobile: false });
-      for (const name of ["agents", "teams", "accounts", "pcs", "settings"]) {
+    const wide = [];
+    const look = async (name, width) => {
+      await page.sleep(150);
+      const over = await page.ev(`Math.max(${$(".ui-main")}.scrollWidth - ${$(".ui-main")}.clientWidth, document.documentElement.scrollWidth - window.innerWidth)`);
+      if (over > 0) wide.push(`${name}@${width}:${over}`);
+    };
+    for (const width of [700, 866, 1024, 1280]) {
+      await page.size(width, 600, 1.25);
+      for (const [index, name] of ["agents", "teams", "workflows"].entries()) {
+        await openPage(page, "agents");
+        await side(index);
+        await look(name, width);
+      }
+      for (const name of ["accounts", "tokens", "pcs", "settings", "workspace"]) {
         await openPage(page, name);
-        await page.sleep(150);
-        const bar = await page.ev(`(() => { const m = document.querySelector(".page-main, .settings-body, .accounts-page, .pcs-page"); return m ? m.offsetHeight - m.clientHeight + Math.max(0, m.scrollWidth - m.clientWidth) : -1; })()`);
-        if (bar !== 0) bars.push(`${name}@${width}:${bar}`);
+        await look(name, width);
       }
     }
-    await page.send("Emulation.setDeviceMetricsOverride", { width: 1500, height: 940, deviceScaleFactor: 1, mobile: false });
-    await openPage(page, "teams");
-    check("no page has a horizontal scroll bar at a 125% display scale", bars.length === 0, bars.join());
+    check("no page is wider than its window at a 125% display scale", wide.length === 0, wide.join());
+    await openPage(page, "agents");
+    await side(1);
+    await page.size(1500, 480);
+    await page.click(`${teamRow("e2e-crew")}.querySelector(".agent")`);
+    await page.waitFor(`${$$(".ui-side .members li")}.length === 15`);
+    check("the end of a long team can be reached in a low window", await page.ev(`(() => { const add = ${$$(".ui-side .levels > button")}.at(-1); add.scrollIntoView({ block: "nearest" }); const box = add.getBoundingClientRect(); return box.top >= 0 && box.bottom <= ${theSide(".ui-side-foot")}.getBoundingClientRect().top + 1; })()`));
+    await page.key("Escape");
+    await page.size(1500, 940);
   }
-  check("no team ships with NOAH: there is no Noah Team", await page.ev(`![...document.querySelectorAll(".group-list li")].some((li) => li.textContent.includes("Noah Team"))`) && !(await page.invoke("list_teams", {})).some((team) => team.builtIn));
-  await page.button("New team", `document.querySelector(".page-actions")`);
-  must("the team editor opens", await page.waitFor(`!!document.querySelector(".team-editor .team-name:not([readonly])")`));
-  await page.type(`document.querySelector(".team-name")`, "Planners");
-  await page.type(`document.querySelector(".team-field textarea")`, "Plans and checks.");
+  await page.click($("#new-team"));
+  must("the team editor opens", await page.waitFor(there(".ui-side #save-team")));
+  await page.type(theSide("input[name=name]"), "Planners");
+  await page.type(theSide("textarea[name=description]"), "Plans and checks.");
   // Levels are the user's own: rename the first one, add a second, put an agent on each.
-  await page.type(`document.querySelector(".level-name")`, "Drafting");
-  await page.ev(`(() => { const select = document.querySelector(".add-agent"); select.value = select.options[1].value; select.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
-  await page.button("Add a level");
-  must("a second level appears", await page.waitFor(`document.querySelectorAll(".team-level").length === 2`));
-  await page.ev(`(() => { const select = document.querySelectorAll(".add-agent")[1]; select.value = select.options[1].value; select.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
-  check("a new team counts its agents", await page.waitFor(`document.querySelector(".team-members-title")?.textContent.includes("2")`));
-  await page.click(`document.querySelector(".icon-pick-button")`);
-  await page.click(`document.querySelector(".icon-grid button[title=rocket]")`);
-  await page.button("Save team");
-  check("the team is saved", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("Saved the team Planners")`));
-  const teams = await page.invoke("list_teams", {});
-  const mine = teams.find((item) => item.id === "planners");
-  check("the team keeps its agents, description and icon", mine?.levels.length === 2 && mine.levels[0].name.endsWith("Drafting") && mine.levels[0].agentIds.length === 1 && mine.levels[1].agentIds.length === 1 && mine.description === "Plans and checks." && mine.icon === "rocket" && mine.enabled === true, JSON.stringify(mine));
-  const second = mine?.levels[1]?.agentIds[0];
-  check("an agent's level follows its place in the team: the last level of a two-level team is Hard", (await page.invoke("list_agents", {})).find((agent) => agent.id === second)?.group === "hard");
-  await page.click(`document.querySelector(".team-editor .switch input")`);
-  await page.button("Save team");
-  await page.sleep(400);
-  check("a team can be switched off", (await page.invoke("list_teams", {})).find((item) => item.id === "planners")?.enabled === false);
-  await page.button("Delete team");
-  await page.button("Delete team", `[...document.querySelectorAll("dialog")].find((d) => d.open)`);
-  check("the team can be deleted", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("Deleted the team Planners")`));
-  // The Orchestrator is one pinned card on the Agents page: it cannot be deleted, and only its CLI, model and limits change.
-  await page.click(`document.querySelector(".rail [data-page=agents]")`);
-  await page.click(`document.querySelector(".rail [data-page=agents]")`);
-  await page.click(`document.querySelector(".agent-card[data-orchestrator] .agent-card-main")`);
-  check("the Orchestrator card opens a limited editor with no Delete", await page.waitFor(`!!document.querySelector(".editor") && ![...document.querySelectorAll(".editor button")].some((b) => b.textContent.includes("Delete")) && !document.querySelector(".editor .enabled-row")`));
-  check("the Orchestrator has no Role or Mode fields", await page.ev(`![...document.querySelectorAll(".editor .form-row > label")].some((l) => ["Role", "Mode"].includes(l.textContent))`));
-  await page.ev(`(() => { const select = [...document.querySelectorAll(".editor select")].find((s) => [...s.options].some((o) => o.value === "codex_cli")); select.value = "codex_cli"; select.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
-  await page.button("Save", `document.querySelector(".editor")`);
-  check("the Orchestrator's CLI is saved", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("saved")`) && (await page.invoke("get_orchestrator", {})).providerId === "codex_cli");
-  await page.click(`document.querySelector(".agent-card[data-agent] .agent-card-main")`);
-  const firstId = await page.ev(`document.querySelector(".agent-card[data-selected]")?.dataset.agent`);
-  await page.click(`document.querySelector(".editor .enabled-row .switch input")`);
-  await page.button("Save", `document.querySelector(".editor")`);
-  check("turning an agent off in its settings dims its card", await page.waitFor(`getComputedStyle(document.querySelector(${JSON.stringify(`.agent-card[data-agent="${firstId}"]`)})).opacity === "0.5"`) && (await page.invoke("list_agents", {})).find((agent) => agent.id === firstId)?.enabled === false);
-  await page.click(`document.querySelector(".editor .enabled-row .switch input")`);
-  await page.button("Save", `document.querySelector(".editor")`);
-  check("and turning it on brings it back", await page.waitFor(`getComputedStyle(document.querySelector(${JSON.stringify(`.agent-card[data-agent="${firstId}"]`)})).opacity === "1"`));
-  // Search, filter, sort and group.
-  const cards = () => page.ev(`[...document.querySelectorAll(".agent-card[data-agent]")].map((c) => c.dataset.agent)`);
-  const setSelect = (index, value) => page.ev(`(() => { const s = document.querySelectorAll(".agent-toolbar select")[${index}]; s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
-  await page.type(`document.querySelector(".agent-toolbar input")`, "zzzz-nothing");
-  check("a search with no match shows none", await page.waitFor(`document.querySelectorAll(".agent-card[data-agent]").length === 0`));
-  await page.type(`document.querySelector(".agent-toolbar input")`, "");
-  check("emptying the search brings every agent back", await page.waitFor(`document.querySelectorAll(".agent-card[data-agent]").length === 15`));
-  await page.click(`document.querySelector(".segmented [data-status=on]")`);
-  check("the status filter keeps only agents that are turned on", await page.waitFor(`document.querySelectorAll(".agent-card[data-agent]").length > 0 && [...document.querySelectorAll(".agent-card[data-agent]")].every((c) => !c.hasAttribute("data-disabled"))`));
-  await page.click(`document.querySelector(".segmented [data-status=on]")`);
-  check("clicking the chosen status again takes it off", await page.waitFor(`!document.querySelector(".segmented [aria-pressed=true][data-status=on]") && document.querySelectorAll(".agent-card[data-agent]").length === 15`));
-  await setSelect(0, "name-desc");
-  const desc = await page.waitFor(`document.querySelector(".agent-card[data-agent] .agent-name")?.textContent > document.querySelectorAll(".agent-card[data-agent] .agent-name")[3].textContent`);
-  check("sorting Z–A puts the last name first", desc);
-  await setSelect(1, "cli");
-  check("grouping shows headings with counts", await page.waitFor(`document.querySelectorAll(".agent-group-title").length >= 1 && [...document.querySelectorAll(".agent-group-title .count")].reduce((n, c) => n + Number(c.textContent), 0) === 15`));
-  check("the Orchestrator card has no switch and cannot be picked by dragging", await page.ev(`!document.querySelector(".agent-card[data-orchestrator] .switch") && !document.querySelector(".agent-card[data-orchestrator]").hasAttribute("data-picked")`));
-  // At these widths the longer choice used to wrap the row, and the list closed under the pointer.
-  for (const width of [1492, 1488, 1484, 1480, 1476]) {
-    await page.send("Emulation.setDeviceMetricsOverride", { width, height: 940, deviceScaleFactor: 1, mobile: false });
-    await setSelect(1, "cli");
-    await page.sleep(100);
-    const spot = await page.ev(`(() => { const b = document.querySelectorAll(".agent-toolbar .ui-select-trigger")[1].getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
-    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: spot.x, y: spot.y, button: "none", buttons: 0 });
-    await page.waitFor(`document.querySelectorAll(".agent-toolbar .ui-select")[1].hasAttribute("data-open")`);
-    await page.click(`[...document.querySelectorAll(".agent-toolbar .ui-select")[1].querySelectorAll(".ui-select-option")].find((o) => o.textContent.includes("Mode"))`);
-    await page.sleep(300);
-    check(`the list stays under the pointer in a window ${width} wide`, await page.ev(`document.querySelectorAll(".agent-toolbar .ui-select")[1].hasAttribute("data-open")`));
-    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 500, button: "none", buttons: 0 });
-  }
-  await page.send("Emulation.setDeviceMetricsOverride", { width: 1500, height: 940, deviceScaleFactor: 1, mobile: false });
-  await setSelect(1, "cli");
-  // The dropdown keeps its list open after a choice, keeps the chosen entry listed, and a click on it takes it off.
-  {
-    const spot = await page.ev(`(() => { const b = document.querySelectorAll(".agent-toolbar .ui-select-trigger")[1].getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
-    // Tells a pointer that is not the test's own from a list that closes by itself.
-    await page.ev(`(() => { window.pointer = []; const b = document.querySelectorAll(".agent-toolbar .ui-select")[1]; for (const kind of ["mouseenter", "mouseleave"]) b.addEventListener(kind, (e) => window.pointer.push([kind, e.clientX, e.clientY])); return 1; })()`);
-    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: spot.x, y: spot.y, button: "none", buttons: 0 });
-    check("the chosen entry stays in the list, marked", await page.waitFor(`(() => { const box = document.querySelectorAll(".agent-toolbar .ui-select")[1]; return box.hasAttribute("data-open") && box.querySelector(".ui-select-option[data-selected]")?.textContent.includes("CLI") && box.querySelectorAll(".ui-select-option").length === 5; })()`));
-    await page.click(`[...document.querySelectorAll(".agent-toolbar .ui-select")[1].querySelectorAll(".ui-select-option")].find((o) => o.textContent.includes("Mode"))`);
-    check("after a choice the list stays open", await page.waitFor(`document.querySelectorAll(".agent-toolbar .ui-select")[1].hasAttribute("data-open") && document.querySelectorAll(".agent-toolbar select")[1].value === "mode"`), await page.ev(`JSON.stringify({ open: document.querySelectorAll(".agent-toolbar .ui-select")[1].hasAttribute("data-open"), value: document.querySelectorAll(".agent-toolbar select")[1].value, hovered: document.querySelectorAll(".agent-toolbar .ui-select")[1].matches(":hover"), test: ${JSON.stringify([spot.x, spot.y])}, pointer: window.pointer })`));
-    await page.click(`document.querySelectorAll(".agent-toolbar .ui-select")[1].querySelector(".ui-select-option[data-selected]")`);
-    check("clicking the chosen entry again takes it off", await page.waitFor(`document.querySelectorAll(".agent-toolbar select")[1].value === "none" && document.querySelectorAll(".agent-group-title").length === 0`));
-  }
-  check("the agent list is back to name order", (await cards()).length === 15);
-  // The role field: any text, with a list of suggestions in the same style.
-  await page.click(`document.querySelectorAll(".agent-card .agent-card-main")[1]`);
-  must("the agent editor has a role field", await page.waitFor(`!!document.querySelector(".ui-suggest input")`));
-  await page.click(`document.querySelector(".ui-suggest-button")`);
-  check("its button opens every suggestion", await page.waitFor(`document.querySelector(".ui-suggest").hasAttribute("data-open") && document.querySelectorAll(".ui-suggest .ui-select-option").length > 5`));
-  await page.sleep(400);
-  writeFileSync(join(shots, "7-suggest.png"), await page.screenshot());
-  await page.click(`document.querySelectorAll(".ui-suggest .ui-select-option")[2]`);
-  check("a click fills the field and closes the list", await page.waitFor(`!document.querySelector(".ui-suggest").hasAttribute("data-open") && document.querySelector(".ui-suggest input").value !== ""`));
-  await page.type(`document.querySelector(".ui-suggest input")`, "zz-my-own-role");
-  check("a role of one's own is kept, with no list in the way", await page.waitFor(`!document.querySelector(".ui-suggest").hasAttribute("data-open") && document.querySelector(".ui-suggest input").value === "zz-my-own-role"`));
-  await page.click(`document.querySelector(".editor-form")?.parentElement.querySelector("header .icon-button")`);
-  await page.click(`document.querySelector(".rail [data-page=workspace]")`);
+  await page.type(theSide("input[name=level-0]"), "Drafting");
+  const addAgent = async (level) => {
+    await page.click(`${$$(".ui-side .level")}[${level}].querySelector("[popovertarget]")`);
+    await page.waitFor(there(".add-agents .picks input"));
+    await page.click($(".add-agents .picks input"));
+    await page.key("Escape");
+    must(`an agent is on level ${level + 1}`, await page.waitFor(`!${there(".add-agents")} && ${$$(".ui-side .level")}[${level}].querySelectorAll(".members li").length === 1`));
+  };
+  await addAgent(0);
+  await page.button("Add a level", $(".ui-side"));
+  must("a second level appears", await page.waitFor(`${$$(".ui-side .level")}.length === 2`));
+  await addAgent(1);
+  check("a new team counts its agents", await page.ev(`${theSide("h3")}.textContent === "Agents: 2"`));
+  await page.click(theSide(".named [popovertarget]"));
+  await page.waitFor(there(".icons button[title=rocket]"));
+  await page.click($(".icons button[title=rocket]"));
+  await shot("6-team");
+  await page.click($("#save-team"));
+  check("the team is saved", (await told(page, "Planners saved")) && (await page.waitFor(`!!${teamRow("planners")} && !${there(".ui-side")}`)), await toasts(page));
+  const planners = async () => (await page.invoke("list_teams", {})).find((team) => team.id === "planners");
+  const kept = await planners();
+  check("the team keeps its agents, description and icon", kept?.levels.length === 2 && kept.levels[0].name === "Drafting" && kept.levels.every((level) => level.agentIds.length === 1) && kept.description === "Plans and checks." && kept.icon === "rocket" && kept.enabled === true, JSON.stringify(kept));
+  check("an agent's level follows its place in the team: the last level of a two-level team is Hard", (await agent(kept?.levels[1]?.agentIds[0]))?.group === "hard");
+  await page.click(`${teamRow("planners")}.querySelector(".ui-switch input")`);
+  check("a team can be switched off", (await page.waitFor(`${teamRow("planners")}.hasAttribute("data-off")`)) && (await planners()).enabled === false);
+  await page.click(`${teamRow("planners")}.querySelector(".agent")`);
+  await page.waitFor(there("#delete-team"));
+  await page.click($("#delete-team"));
+  await page.waitFor(`!!${YES}`);
+  await page.click(YES);
+  check("the team can be deleted", (await told(page, "Planners deleted")) && (await planners()) === undefined, await toasts(page));
   check("project memory kept", (await page.invoke("get_project_memory", { project })) === "Prices are in baht.");
+  check("no errors on the AI team's page", page.errors.length === 0, page.errors.join(" | "));
 
   // 7. Backup, export and restore, through Windows' own file dialogs.
   if (process.platform === "win32") {
     const copies = join(temp, "copies");
     mkdirSync(copies);
     /** Clicks a button that opens a file dialog, and fills the dialog in with `path`. */
-    const throughDialog = async (label, path) => {
+    const throughDialog = async (button, path) => {
       const filler = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "file-dialog.ps1"), "-ProcessId", String(app.pid), "-Path", path], { stdio: ["ignore", "pipe", "ignore"] });
-      let said = "";
-      filler.stdout.on("data", (chunk) => (said += chunk));
+      let answer = "";
+      filler.stdout.on("data", (chunk) => (answer += chunk));
       const done = new Promise((resolve) => filler.on("exit", resolve));
-      await page.button(label);
+      await page.click(button);
       await done;
-      return said.trim();
+      return answer.trim();
     };
-    await page.click(`document.querySelector(".rail [data-page=settings]")`);
-    await page.button("Data", `document.querySelector(".settings-nav")`);
-    must("data settings shown", await page.waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent === "Save a backup…")`));
-
+    await openPage(page, "settings");
+    must("the data can be backed up", await page.waitFor(there("#data-backup")));
     const backup = join(copies, "noah-backup.sqlite");
-    check("backup dialog filled", (await throughDialog("Save a backup…", backup)) === "filled");
-    check("backup saved where chosen", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("Backup saved")`) && existsSync(backup));
+    check("backup dialog filled", (await throughDialog($("#data-backup"), backup)) === "filled");
+    check("backup saved where chosen", (await told(page, "Backup saved")) && existsSync(backup), await toasts(page));
 
     // Change something after the backup, so the restore has something to undo.
-    const [kept] = await page.invoke("list_workflows", { project });
-    await page.invoke("delete_workflow", { project, id: kept.id });
+    const [mine] = await page.invoke("list_workflows", { project });
+    await page.invoke("delete_workflow", { project, id: mine.id });
 
     const exported = join(copies, "noah-export.json");
-    check("export dialog filled", (await throughDialog("Export as JSON…", exported)) === "filled");
-    await page.waitFor(`document.querySelector(".notice")?.textContent.includes("Exported")`);
+    check("export dialog filled", (await throughDialog($("#data-export"), exported)) === "filled");
+    check("export says where it is", await told(page, "Exported: "), await toasts(page));
     const data = existsSync(exported) ? JSON.parse(readFileSync(exported, "utf8")) : null;
     check("export holds the runs, chat and settings as JSON",
       data?.format === "noah-export" && data.tables.sessions.length === RUNS && data.tables.chat_messages.length === 2 && data.tables.workflows.length === 0,
       data ? `${data.tables.sessions.length} runs` : "no file");
 
-    check("restore dialog filled", (await throughDialog("Restore a backup…", backup)) === "filled");
-    const question = await page.waitFor(`(() => {
-      const rows = [...document.querySelectorAll("dialog[open] .field-row")].map((row) => row.textContent);
-      return rows.includes("Runs${RUNS}") && rows.includes("Workflows1");
-    })()`);
-    check("restore asks first and says what the backup holds", question, await page.ev(`document.querySelector("dialog[open]")?.textContent ?? ""`));
-    await page.click(`document.querySelector("dialog[open] .dialog-actions button:last-child")`);
-    await page.sleep(1500);
-    must("window reloaded after the restore", await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000));
+    check("restore dialog filled", (await throughDialog($("#data-restore"), backup)) === "filled");
+    const facts = `${$$("dialog[open] .facts > div")}.map((fact) => fact.textContent)`;
+    check("restore asks first and says what the backup holds", await page.waitFor(`${facts}.includes("Runs${RUNS}") && ${facts}.includes("Workflows1")`), await page.ev(`${facts}.join(" | ")`));
+    await page.ev(`window.beforeReload = true; 1`);
+    await page.click(YES);
+    must("window reloaded after the restore", await page.waitFor(`!window.beforeReload && ${READY}`, 30_000));
     const back = await page.invoke("list_workflows", { project });
-    check("restore brought back the deleted workflow", back.length === 1 && back[0].id === kept.id);
+    check("restore brought back the deleted workflow", back.length === 1 && back[0].id === mine.id);
     check("the replaced data was kept in backups/", readdirSync(join(temp, "data", "backups")).some((name) => name.startsWith("noah-before-restore-")));
     check("no errors in backup and restore", page.errors.length === 0, page.errors.join(" | "));
 
     // Import agents and teams from a CSV file: a bad file changes nothing, a good one replaces everything.
-    await page.click(`document.querySelector(".rail [data-page=agents]")`);
-    await page.click(`document.querySelector(".rail [data-page=agents]")`);
-    const openImport = async (file) => {
-      await page.button("Import agents (CSV)");
-      must("the import asks first", await page.waitFor(`!!document.querySelector("dialog[open]")`));
-      return throughDialog("Choose file", file);
+    await openPage(page, "agents");
+    const importFrom = async (path) => {
+      await pickItem(page, $("#agents-menu"), "import");
+      must("the import asks first", await page.waitFor(`!!${YES}`));
+      return throughDialog(YES, path);
     };
     const bad = join(copies, "bad-agents.csv");
     writeFileSync(bad, "name,team\nA,B\n");
-    check("bad file dialog filled", (await openImport(bad)) === "filled");
-    check("a file without the right columns is refused", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("must start with the columns")`));
+    check("bad file dialog filled", (await importFrom(bad)) === "filled");
+    check("a file without the right columns is refused", await told(page, "must start with the columns"), await toasts(page));
     check("the refused file changed nothing", (await page.invoke("list_agents", {})).length === 15);
     const good = join(copies, "agents.csv");
     writeFileSync(good, '\uFEFFrole,team,skills\r\nDesigner,Design,"You are a designer. Your specialist knowledge and working skills include: Figma, ""color"", type. Stay within your expertise."\r\nWriter,Words,"Line one,\nline two"\r\nEditor,Words,Edits text\r\n');
-    check("good file dialog filled", (await openImport(good)) === "filled");
-    check("the import reports what it made", await page.waitFor(`document.querySelector(".notice")?.textContent.includes("Imported 3 agents and 2 teams")`));
+    check("good file dialog filled", (await importFrom(good)) === "filled");
+    check("the import reports what it made", await told(page, "Imported 3 agents and 2 teams"), await toasts(page));
     const imported = await page.invoke("list_agents", {});
     const importedTeams = await page.invoke("list_teams", {});
-    check("every old agent is gone; only the file's agents are there", imported.map((agent) => agent.id).sort().join() === "designer,editor,writer", imported.map((agent) => agent.id).join());
-    check("the prompt and the short skill come from the file", imported.find((agent) => agent.id === "designer")?.systemPrompt.startsWith("You are a designer.") && imported.find((agent) => agent.id === "designer")?.description === 'Figma, "color", type' && imported.find((agent) => agent.id === "writer")?.systemPrompt === "Line one,\nline two");
+    check("every old agent is gone; only the file's agents are there", imported.map((one) => one.id).sort().join() === "designer,editor,writer", imported.map((one) => one.id).join());
+    const designer = imported.find((one) => one.id === "designer");
+    check("the prompt and the short skill come from the file", designer?.systemPrompt.startsWith("You are a designer.") && designer.description === 'Figma, "color", type' && imported.find((one) => one.id === "writer")?.systemPrompt === "Line one,\nline two");
     check("teams come from the team column, replace every old team and each team holds its own agents",
       importedTeams.map((team) => team.id).join() === "design,words" && importedTeams[1].levels[0].agentIds.join() === "writer,editor", JSON.stringify(importedTeams.map((team) => team.id)));
-    check("the Agents page shows the new cards", await page.waitFor(`document.querySelectorAll(".agent-card[data-agent]").length === 3`));
+    check("the page shows the new agents", await page.waitFor(`${agents}.length === 3`));
   }
-  // Home: projects can be sorted, picked by Ctrl+click or a box, and taken off the list without touching their folders.
+
+  // 8. Home: projects can be sorted, picked by Ctrl+click or a box, and taken off the list without touching their folders.
   {
+    const projects = $$(".projects > li");
+    const names = `${$$(".project-open > span:last-child > b")}.map((name) => name.textContent).join()`;
     const second = join(temp, "alpha-site");
     mkdirSync(second);
     await page.invoke("add_project", { path: second });
-    await page.click(`document.querySelector(".rail [data-page=workspace]")`);
-    await page.click(`document.querySelector(".project-bar .back")`).catch(() => {});
-    await page.ev(`location.reload(); 1`);
-    await page.waitFor(`document.querySelectorAll(".rail [data-page]").length === 9`, 30_000);
-    await page.click(`document.querySelector(".project-bar .back")`).catch(() => {});
-    must("Home lists both projects", await page.waitFor(`document.querySelectorAll(".project-cards [data-project]").length === 2`));
-    const names = () => page.ev(`[...document.querySelectorAll(".project-card-title")].map((n) => n.textContent)`);
-    const sortBy = (value) => page.ev(`(() => { const s = document.querySelector(".home .pill-select select"); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
-    await sortBy("name");
-    check("projects sort by name A–Z", (await names()).join() === "alpha-site,lemon-stand", (await names()).join());
-    await sortBy("name-desc");
-    check("projects sort by name Z–A", (await names()).join() === "lemon-stand,alpha-site", (await names()).join());
-    // The dropdown opens when the pointer rests on it, marks the choice already made, and picks with a click.
-    // The person at this computer may move the real mouse over the window meanwhile. Only then is it done again.
-    const hover = async (check) => {
-      await sortBy("name-desc");
-      const r = await page.ev(`(() => { const b = document.querySelector(".home .ui-select-trigger").getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
-      await page.ev(`(() => { window.realMouse = false; const own = ["${r.x},${r.y}", "${r.x + 3},${r.y + 1}", "5,5"]; window.addEventListener("mousemove", (e) => { if (!own.includes(e.clientX + "," + e.clientY)) window.realMouse = true; }, true); return 1; })()`);
-      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: r.x, y: r.y, button: "none", buttons: 0 });
-      check("hovering opens the dropdown list, with the current choice marked", await page.waitFor(`(() => { const box = document.querySelector(".home .ui-select"); const list = box.querySelector(".ui-select-options"); return box.hasAttribute("data-open") && getComputedStyle(list).visibility === "visible" && list.querySelectorAll(".ui-select-option").length === 4 && list.querySelector(".ui-select-title")?.textContent === "Sort by" && list.querySelector("[data-selected]")?.textContent === "Name Z–A"; })()`), await page.ev(`(() => { const box = document.querySelector(".home .ui-select"); const list = box.querySelector(".ui-select-options"); return JSON.stringify({ open: box.hasAttribute("data-open"), vis: getComputedStyle(list).visibility, n: list.children.length, sel: list.querySelector("[data-selected]")?.textContent, hover: box.matches(":hover") }); })()`));
-      await page.click(`[...document.querySelectorAll(".home .ui-select-option")].find((o) => o.textContent === "Name A–Z")`);
-      check("a click on a choice picks it and the list stays open", await page.waitFor(`document.querySelector(".home .pill-select select").value === "name" && document.querySelector(".home .ui-select").hasAttribute("data-open")`) && (await names()).join() === "alpha-site,lemon-stand");
-      await page.click(`document.querySelector(".home .ui-select-trigger")`);
-      check("a click on the dropdown while it is open closes it", await page.waitFor(`!document.querySelector(".home .ui-select").hasAttribute("data-open")`));
-      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: r.x + 3, y: r.y + 1, button: "none", buttons: 0 });
-      await page.sleep(300);
-      check("and it stays closed while the pointer moves inside, until it has left", await page.ev(`!document.querySelector(".home .ui-select").hasAttribute("data-open")`));
-      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5, button: "none", buttons: 0 });
-      await page.sleep(200);
-      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: r.x, y: r.y, button: "none", buttons: 0 });
-      check("moving back in opens it again", await page.waitFor(`document.querySelector(".home .ui-select").hasAttribute("data-open")`));
-      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5, button: "none", buttons: 0 });
-      await page.sleep(200);
-      return await page.ev(`window.realMouse`);
-    };
-    for (let attempt = 1; attempt <= 4; attempt += 1) {
-      const results = [];
-      const disturbed = await hover((...result) => results.push(result));
-      if (disturbed && attempt < 4 && results.some(([, ok]) => !ok)) continue;
-      for (const result of results) check(...result);
-      break;
-    }
+    await reload();
+    must("Home lists both projects", await page.waitFor(`${projects}.length === 2`));
+    await page.type($(".toolbar select[name=sort]"), "name");
+    check("projects sort by name A–Z", await page.waitFor(`${names} === "alpha-site,lemon-stand"`), await page.ev(names));
+    await page.type($(".toolbar select[name=sort]"), "name-desc");
+    check("projects sort by name Z–A", await page.waitFor(`${names} === "lemon-stand,alpha-site"`), await page.ev(names));
     // Grid or list, remembered.
-    check("projects show as a grid first", await page.ev(`document.querySelector(".project-cards").dataset.view === "grid"`));
-    await page.click(`document.querySelector(".view-toggle button[title='List view']")`);
-    check("the list view is chosen and remembered", await page.waitFor(`document.querySelector(".project-cards").dataset.view === "list"`) && await page.ev(`localStorage.getItem("noah.homeView") === "list"`));
-    await page.click(`document.querySelector(".view-toggle button[title='Grid view']")`);
-    check("a card's buttons never cover its text, in either view", await page.ev(`(async () => {
-      for (const view of ["List view", "Grid view"]) {
-        document.querySelector(".view-toggle button[title='" + view + "']").click();
-        await new Promise((done) => setTimeout(done, 100));
-        for (const li of document.querySelectorAll(".project-cards [data-project]")) {
-          const a = li.querySelector(".project-actions").getBoundingClientRect();
-          for (const part of li.querySelectorAll(".project-card-title, .project-card-path, .project-card-text > .hint")) {
-            const b = part.getBoundingClientRect();
-            if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) return false;
-          }
-        }
-      }
-      return true;
-    })()`));
-    await page.ev(`(() => { const li = [...document.querySelectorAll(".project-cards [data-project]")].find((item) => item.textContent.includes("alpha-site")); li.querySelector("button").dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })); return 1; })()`);
-    check("Ctrl+click picks a project without opening it", await page.waitFor(`document.querySelectorAll(".project-cards [data-picked]").length === 1 && !!document.querySelector(".home .bulk-bar")`));
-    await page.button("Remove from AI Workspace", `document.querySelector(".bulk-bar")`);
-    await page.button("Remove from AI Workspace", `[...document.querySelectorAll("dialog")].find((d) => d.open)`);
-    check("the removed project leaves Home and its folder stays", await page.waitFor(`document.querySelectorAll(".project-cards [data-project]").length === 1`) && existsSync(second));
-    check("one project needs no search or sorting", await page.ev(`!document.querySelector(".home .agent-toolbar")`));
-    // The sidebar's Workspace always shows the projects, even from inside one.
-    await page.click(`document.querySelector(".project-card")`);
-    must("a project opens", await page.waitFor(`!!document.querySelector(".workspace") && !document.querySelector(".home")`));
-    await page.click(`document.querySelector(".rail [data-page=workspace]")`);
-    check("the sidebar's Workspace goes back to the list of projects", await page.waitFor(`!!document.querySelector(".home") && !document.querySelector(".workspace")`));
-    // Rename: the folder keeps its name, Home and the project bar use the new one; an empty name goes back.
-    const card = `document.querySelector(".project-cards [data-project]")`;
-    await page.click(`${card}.querySelector("button[title=Rename]")`);
-    await page.type(`document.querySelector(".project-rename")`, "Lemonade");
-    await page.ev(`document.querySelector(".project-rename").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); 1`);
-    check("a project can be renamed", await page.waitFor(`document.querySelector(".project-card-title")?.textContent === "Lemonade"`));
-    await page.click(`${card}.querySelector(".project-card")`);
-    check("the project bar shows the new name and the folder is untouched", await page.waitFor(`document.querySelector(".project-bar h1")?.textContent === "Lemonade"`) && existsSync(project));
-    await page.click(`document.querySelector(".rail [data-page=workspace]")`);
-    await page.click(`${card}.querySelector("button[title=Rename]")`);
-    await page.type(`document.querySelector(".project-rename")`, "");
-    await page.ev(`document.querySelector(".project-rename").blur(); 1`);
-    check("an empty name shows the folder's name again", await page.waitFor(`document.querySelector(".project-card-title")?.textContent === "lemon-stand"`));
-    await page.click(`${card}.querySelector("button[title=Rename]")`);
-    await page.type(`document.querySelector(".project-rename")`, "Not this");
-    await page.ev(`document.querySelector(".project-rename").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); 1`);
-    await page.sleep(400);
-    check("Esc leaves the name as it was", await page.ev(`!document.querySelector(".project-rename") && document.querySelector(".project-card-title").textContent === "lemon-stand"`));
-    // X takes a project off the list; Shift turns it into the trash can that moves the folder to the Recycle Bin at once.
+    const views = $$(".toolbar .ui-actions button");
+    const view = (name) => page.waitFor(`${$(".projects")}.dataset.view === ${quote(name)} && ${views}.map((button) => button.getAttribute("aria-pressed")).join() === ${quote(name === "grid" ? "true,false" : "false,true")}`);
+    check("projects show as a grid first", await view("grid"));
+    await page.click(`${views}[1]`);
+    check("the list view is chosen and remembered", (await view("list")) && (await page.ev(`localStorage.getItem("noah.homeView") === "list"`)));
+    const clear = `${projects}.every((item) => { const at = item.querySelector("[data-own-click] [popovertarget]").getBoundingClientRect(); return [...item.querySelectorAll(".project-open > span:last-child > *")].every((part) => { const box = part.getBoundingClientRect(); return at.left >= box.right || at.right <= box.left || at.top >= box.bottom || at.bottom <= box.top; }); })`;
+    const inList = await page.ev(clear);
+    await page.click(`${views}[0]`);
+    await view("grid");
+    check("a project's button never covers its text, in either view", inList && (await page.ev(clear)));
+    const pick = () => page.ev(`${projectRow("alpha-site")}.querySelector(".project-open").dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })); 1`);
+    await pick();
+    check("Ctrl+click picks a project without opening it", await page.waitFor(`${$$(".projects [data-chosen]")}.length === 1 && ${there(".ui-several")}`));
+    await page.click($("#remove-picked"));
+    check("a project taken off the list leaves Home and its folder stays", (await page.waitFor(`${projects}.length === 1`)) && existsSync(second) && (await told(page, "Took alpha-site off the list")), await toasts(page));
+    check("one project needs no search or sorting", await page.ev(`!${there(".toolbar")}`));
+    await page.click($(".ui-toast-do"));
+    check("Undo puts it back", await page.waitFor(`${projects}.length === 2`));
+    await pick();
+    await page.click($("#remove-picked"));
+    must("only one project is left", await page.waitFor(`${projects}.length === 1`));
+    await openProject();
+    await page.click($("#all-projects"));
+    check("the menu of a project leads back to all of them", await page.waitFor(`${there(".projects")} && !${there("#project-switch")}`));
+    // Rename: the folder keeps its name, Home and the project's menu use the new one; an empty name goes back.
+    const menu = (name) => `${projectRow(name)}.querySelector("[data-own-click] [popovertarget]")`;
+    const rename = async (name, key) => {
+      await pickItem(page, menu("lemon-stand"), "rename");
+      const field = $("#rename-project input[name=name]");
+      await page.waitFor(`!!${field}`);
+      await page.type(field, name);
+      await page.key(key);
+      await page.waitFor(`!${there("dialog[open]")}`);
+    };
+    await rename("Lemonade", "Enter");
+    check("a project can be renamed", await page.waitFor(`${names} === "Lemonade"`));
+    await page.click(`${projectRow("lemon-stand")}.querySelector(".project-open")`);
+    check("its menu shows the new name and the folder is untouched", (await page.waitFor(`${$("#project-switch span")}?.textContent === "Lemonade"`)) && existsSync(project));
+    await page.click($("#all-projects"));
+    await page.waitFor(there(".projects"));
+    await rename("", "Enter");
+    check("an empty name shows the folder's name again", await page.waitFor(`${names} === "lemon-stand"`));
+    await rename("Not this", "Escape");
+    await page.sleep(300);
+    check("Escape leaves the name as it was", (await page.ev(names)) === "lemon-stand");
+    // From a project's own menu: off the list, or to the Recycle Bin, which asks first.
     const dropped = join(temp, "x-site");
     const binned = join(temp, "bin-site");
-    mkdirSync(dropped);
-    mkdirSync(binned);
-    await page.invoke("add_project", { path: dropped });
-    await page.invoke("add_project", { path: binned });
-    await page.click(`document.querySelector(".rail [data-page=workspace]")`);
-    await page.ev(`location.reload(); 1`);
-    await page.waitFor(`document.querySelectorAll(".project-cards [data-project]").length === 3`, 30_000);
-    const clickDrop = (name, shift) => page.ev(`(() => { const li = [...document.querySelectorAll(".project-cards [data-project]")].find((item) => item.dataset.project.endsWith(${JSON.stringify(name)})); li.querySelector(".project-drop").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: ${shift} })); return 1; })()`);
-    await clickDrop("x-site", false);
-    check("X takes a project off the list and leaves its folder", await page.waitFor(`document.querySelectorAll(".project-cards [data-project]").length === 2`) && existsSync(dropped));
-    await page.ev(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", shiftKey: true })); 1`);
-    check("holding Shift turns the X into the trash can", await page.waitFor(`document.querySelector(".project-drop").dataset.trash !== undefined && document.querySelector(".project-drop").title.includes("Recycle Bin")`));
-    await clickDrop("bin-site", true);
-    check("Shift and click moves the folder to the Recycle Bin and off the list", await page.waitFor(`document.querySelectorAll(".project-cards [data-project]").length === 1`) && !existsSync(binned));
+    for (const path of [dropped, binned]) {
+      mkdirSync(path);
+      await page.invoke("add_project", { path });
+    }
+    await reload();
+    await page.waitFor(`${projects}.length === 3`);
+    await pickItem(page, menu("x-site"), "remove");
+    check("a project's menu takes it off the list and leaves its folder", (await page.waitFor(`${projects}.length === 2`)) && existsSync(dropped));
+    await pickItem(page, menu("bin-site"), "trash");
+    must("the Recycle Bin asks first", await page.waitFor(`!!${YES}`));
+    check("nothing is moved before the answer", existsSync(binned));
+    await page.click(YES);
+    check("the folder goes to the Recycle Bin and off the list", (await page.waitFor(`${projects}.length === 1`)) && !existsSync(binned) && (await told(page, "Moved bin-site to the Recycle Bin")), await toasts(page));
+    check("no errors on Home", page.errors.length === 0, page.errors.join(" | "));
   }
   page.close();
 } catch (error) {

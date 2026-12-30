@@ -222,6 +222,20 @@ pub fn remove_projects(
     Ok(store.projects()?)
 }
 
+/// Takes back `remove_projects`.
+#[tauri::command]
+pub fn put_back_projects(
+    state: tauri::State<'_, AppState>,
+    projects: Vec<ProjectRow>,
+) -> CommandResult<Vec<ProjectRow>> {
+    let store = lock(&state)?;
+    for project in &projects {
+        checked_folder(&project.path)?;
+        store.put_back_project(project)?;
+    }
+    Ok(store.projects()?)
+}
+
 /// Gives a project a name on Home. Its folder keeps its name.
 #[tauri::command]
 pub fn rename_project(

@@ -23,6 +23,7 @@ const PATTERNS: readonly Pattern[] = [
   { match: /^Some tasks did not finish$/, key: "rust.didNotFinish" },
   { match: /^Paused before the plan was ready$/, key: "rust.pausedBeforePlan" },
   { match: /^The Orchestrator did not return a plan$/i, key: "rust.noPlan" },
+  { match: /^Planning$/, key: "status.planning" },
   { match: /^Planning failed: (.+)$/s, key: "rust.planningFailed", names: ["error"], nested: ["error"] },
   { match: /^Needs task '(.+)', which did not finish$/, key: "rust.needsTask", names: ["task"] },
   { match: /^No enabled agent can take this task\. Enable one on the Agents page, then retry\.$/, key: "rust.noAgent" },
@@ -44,7 +45,7 @@ const PATTERNS: readonly Pattern[] = [
   { match: /^Changed files outside the allowed paths \((.*)\); those changes were undone$/s, key: "rust.outsidePathsUndone", names: ["paths"] },
   { match: /^Checking the result$/, key: "rust.checking" },
   { match: /^Under review$/, key: "rust.underReview" },
-  { match: /^Paused$/, key: "rust.paused" },
+  { match: /^Paused$/, key: "status.paused" },
   { match: /^Check failed: the file '(.+)' does not exist$/s, key: "rust.checkMissing", names: ["path"] },
   { match: /^Check failed: the file '(.+)' could not be read$/s, key: "rust.checkUnreadable", names: ["path"] },
   { match: /^Check failed: '(.+?)' does not contain "(.*)"$/s, key: "rust.checkText", names: ["path", "text"] },
@@ -89,6 +90,14 @@ const PATTERNS: readonly Pattern[] = [
   { match: /^the CLI printed a line longer than allowed$/, key: "rust.lineTooLong" },
   { match: /^Git was not found\. Install Git for Windows, then try again\.$/, key: "rust.noGit" },
 
+  { match: new RegExp(`^${CLI} is not signed in\\.$`), key: "rust.signedOut", names: ["cli"] },
+  { match: new RegExp(`^${CLI} could not read (?:plan usage|its quota)\\.$`), key: "rust.quotaUnread", names: ["cli"] },
+  { match: new RegExp(`^${CLI} did not answer .+\\.$`), key: "rust.cliSilent", names: ["cli"] },
+  { match: new RegExp(`^${CLI} could not list its models\\.$`), key: "rust.modelsUnread", names: ["cli"] },
+  { match: /^Claude Code is signed in with something other than a Claude subscription\.$/, key: "rust.notSubscription" },
+  { match: /^Codex is signed in with an API key, not a ChatGPT account\.$/, key: "rust.codexKey" },
+  { match: /^Runs need Git, and AI Workspace could not use it: /, key: "rust.needsGit" },
+
   // Names of a CLI's usage limits.
   { match: /^(\d+)-hour limit$/, key: "rust.limitHours", names: ["count"] },
   { match: /^(\d+)-day limit$/, key: "rust.limitDays", names: ["count"] },
@@ -100,6 +109,19 @@ const PATTERNS: readonly Pattern[] = [
   { match: /^Windows Credential Manager could not be used\.$/, key: "rust.credentials" },
 
   // Commands the window calls.
+  { match: /^The local store is unavailable\. Restart AI Workspace\.$/, key: "rust.storeGone" },
+  { match: /^This link does not lead to a web page\.$/, key: "rust.linkOther" },
+  { match: /^The link could not be opened: (.+)$/s, key: "rust.linkFailed", names: ["reason"] },
+  { match: /^The folder could not be moved to the Recycle Bin: (.+)$/s, key: "rust.trashFailed", names: ["reason"] },
+  { match: /^The file manager could not be opened: (.+)$/s, key: "rust.folderNotOpened", names: ["reason"] },
+  { match: /^A project name is at most 80 characters\.$/, key: "rust.projectNameLong" },
+  { match: /^Choose at least one team for this run\.$/, key: "rust.chooseTeam" },
+  { match: /^The team '(.+)' is not available\.$/, key: "rust.teamGone", names: ["team"] },
+  { match: /^(?:The backup path is not valid text|A backup cannot replace AI Workspace's own database)\.$/, key: "rust.backupPlace" },
+  { match: /^This file is not an AI Workspace backup\.$/, key: "rust.backupOther" },
+  { match: /^The backup is damaged: (.+)$/s, key: "rust.backupDamaged", names: ["detail"] },
+  { match: /^This backup was made by a newer AI Workspace\. Update AI Workspace first\.$/, key: "rust.backupNewer" },
+  { match: /^The token history could not be read: (.+)$/s, key: "rust.tokensUnread", names: ["detail"] },
   { match: /^A workflow has at most 100 steps and 200 connections\.$/, key: "wfIssue.size" },
   { match: /^Add the project folder first\.$/, key: "rust.addProject" },
   { match: /^Choose a backup first\.$/, key: "rust.chooseBackup" },
@@ -143,7 +165,7 @@ const PATTERNS: readonly Pattern[] = [
 
   // Project setup, Git and the user's PCs.
   { match: /^Agents are working on this project on the other PC\. Wait until they finish, or pause them there\.$/, key: "rust.busyThere" },
-  { match: /^That could not finish\. Try again\.$/, key: "rust.thatNotFinished" },
+  { match: /^(?:That could not finish\. )?Try again\.$/, key: "rust.thatNotFinished" },
   { match: /^Windows could not make a key\. Try again\.$/, key: "rust.keyNotMade" },
   { match: /^A project is being brought up to date\. Wait until that is done\.$/, key: "rust.pullWorking" },
   { match: /^Share this project first\.$/, key: "rust.shareFirst" },
@@ -167,7 +189,7 @@ const PATTERNS: readonly Pattern[] = [
   { match: /^None of the accounts chosen for this project can be used now\. Choose another in Project setup, then retry\.$/, key: "rust.noAccounts" },
   { match: /^This project is a folder inside a larger Git repository\. Add that repository's own folder to AI Workspace and share it instead\.$/, key: "rust.insideRepo" },
   { match: /^What the other PC sent is damaged\. Try again\.$/, key: "rust.damaged" },
-  { match: /^the project could not be read$/, key: "rust.repoUnread" },
+  { match: /^the project could not be read\.?$/i, key: "rust.repoUnread" },
   { match: /^That project is no longer in this folder\.$/, key: "rust.projectGone" },
   { match: /^This project already uses Git\.$/, key: "rust.gitAlready" },
   { match: /^The files changed meanwhile\. Look at them again, then commit\.$/, key: "rust.filesMoved" },
@@ -183,6 +205,11 @@ const PATTERNS: readonly Pattern[] = [
   { match: /^All tasks completed; the check of the whole answered in the wrong format$/, key: "rust.doneUnchecked" },
   { match: /^All tasks completed; the check of the whole could not finish: (.+)$/s, key: "rust.doneCheckFailed", names: ["error"], nested: ["error"] },
   { match: /^'(.+)' keeps its history in Git's SHA-256 format, which cannot be used in a folder with several projects$/, key: "rust.sha256", names: ["path"] },
+  // What the import from NOAH 1 found.
+  { match: /^No NOAH 1\.x database was found\.$/, key: "rust.importNoDatabase" },
+  { match: /^No NOAH 1\.x settings file was found\.$/, key: "rust.importNoSettings" },
+  { match: /^The NOAH 1\.x settings file could not be read and was skipped\.$/, key: "rust.importBadSettings" },
+  { match: /^Chats saved in NOAH 1\.x are not imported yet\.$/, key: "rust.importNoChats" },
 ];
 
 export function rustText(message: string): string {

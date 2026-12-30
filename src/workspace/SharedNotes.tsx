@@ -2,6 +2,7 @@
  * Shared notes: what the agents found out about the project. Every agent gets the ones that fit its task,
  * so it does not have to read the whole project again.
  */
+import { Box, Button, Empty, IconButton } from "@noah/ui";
 import { RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
@@ -28,39 +29,33 @@ export function SharedNotes() {
   useEffect(() => {
     void load();
   }, [load, finished, status]);
-  if (!project || !notes) return <p className="hint panel-empty">{t("common.loading")}</p>;
+  if (!project || !notes) return <p className="nothing" role="status">{t("common.loading")}</p>;
   const remove = async (ids: number[]) => {
     const left = await attempt(() => api.deleteSharedNotes(project, ids));
     if (left) setNotes(left);
   };
+  if (notes.length === 0) return <Empty title={t("notes.empty")} text={t("notes.hint")} />;
   return (
-    <div className="shared-notes">
-      <header className="section-head">
-        <div>
-          <h2>{t("notes.title")}</h2>
-          <p className="hint">{t("notes.hint")}</p>
-        </div>
-        <div className="cli-actions">
-          <button type="button" onClick={() => void load()}><RefreshCw size={15} aria-hidden="true" />{t("notes.refresh")}</button>
-          {notes.length > 0 && <button type="button" className="button-danger-quiet" onClick={() => setAsking(true)}>{t("notes.clear")}</button>}
+    <div className="stack" id="shared-notes">
+      <header className="toolbar">
+        <p>{t("notes.hint")}</p>
+        <div className="ui-actions">
+          <Button small kind="quiet" tone="danger" onClick={() => setAsking(true)}>{t("notes.clear")}</Button>
+          <IconButton small kind="quiet" icon={RefreshCw} name={t("notes.refresh")} onClick={() => void load()} />
         </div>
       </header>
-      {notes.length === 0 && <p className="hint">{t("notes.empty")}</p>}
-      <ul>
+      <Box label={t("notes.title")}>
         {notes.map((note) => (
-          <li key={note.id}>
-            <p>{note.text}</p>
-            <button type="button" className="icon-button" aria-label={t("notes.remove")} title={t("notes.remove")} onClick={() => void remove([note.id])}><Trash2 size={14} aria-hidden="true" /></button>
-            <p className="hint">
-              {t("notes.from", { source: note.source === "Plan" ? t("progress.plan") : note.source, time: formatTime(note.createdAt) })}
-              {note.files.map((file) => <span key={file.path} className="mono note-file">{file.path}</span>)}
-            </p>
+          <li key={note.id} className="note">
+            <div>
+              <p>{note.text}</p>
+              <small>{t("notes.from", { source: note.source === "Plan" ? t("progress.plan") : note.source, time: formatTime(note.createdAt) })}{note.files.map((file) => <span key={file.path} className="path">{file.path}</span>)}</small>
+            </div>
+            <IconButton small kind="quiet" icon={Trash2} name={t("notes.remove")} onClick={() => void remove([note.id])} />
           </li>
         ))}
-      </ul>
-      <Confirm open={asking} title={t("notes.clearTitle")} confirmLabel={t("notes.clear")} danger onCancel={() => setAsking(false)} onConfirm={() => { setAsking(false); void remove(notes.map((note) => note.id)); }}>
-        <p>{t("notes.clearBody")}</p>
-      </Confirm>
+      </Box>
+      {asking && <Confirm danger title={t("notes.clearTitle")} does={t("notes.clear")} onCancel={() => setAsking(false)} onConfirm={() => { setAsking(false); void remove(notes.map((note) => note.id)); }}>{t("notes.clearBody")}</Confirm>}
     </div>
   );
 }

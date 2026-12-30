@@ -1,5 +1,6 @@
 /** The user's PCs, which Cast connects: what each shares, and bringing projects over from each other. */
-import { ArrowDownToLine, ExternalLink, Laptop, Link2, RefreshCw } from "lucide-react";
+import { Badge, Box, Bones, Button, Empty, IconButton, Item, Moai, Page, Section, Switch, Tile } from "@noah/ui";
+import { ArrowDownToLine, FolderKanban, Laptop, Link2, RefreshCw, SquareArrowOutUpRight, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { CastNow } from "../bindings/CastNow";
@@ -8,8 +9,8 @@ import type { FarProjects as Far } from "../bindings/FarProjects";
 import type { LinkedPc } from "../bindings/LinkedPc";
 import { t, type MessageKey } from "../i18n";
 import { rustText } from "../i18n/rust-text";
-import { attempt, joinProject, openNoahProgram, openProject, pullProject, shareProject, takeProject, useStore, NONE } from "../state/store";
-import { projectName } from "../workspace/Home";
+import { attempt, joinProject, NONE, openNoahProgram, openProject, pullProject, shareProject, takeProject, useStore } from "../state/store";
+import { projectName } from "../workspace/names";
 
 /** What to do about Cast, which holds the key, the addresses and what each PC may do. */
 const CAST_HINT: Record<CastNow, MessageKey> = {
@@ -21,23 +22,6 @@ const CAST_HINT: Record<CastNow, MessageKey> = {
   on: "pcs.castOn",
 };
 
-function ThisPc() {
-  const pcs = useStore((state) => state.pcs);
-  if (!pcs) return <p className="hint">{t("common.loading")}</p>;
-  const { cast, name } = pcs;
-  return (
-    <section aria-labelledby="pcs-this" className="pcs-section" data-cast={cast}>
-      <header className="section-head">
-        <div>
-          <h2 id="pcs-this">{t("pcs.this", { name })}</h2>
-          <p className={cast === "stuck" ? "inline-alert" : "hint"} role={cast === "stuck" ? "alert" : undefined}>{t(CAST_HINT[cast])}</p>
-        </div>
-        <button type="button" className={cast === "on" ? undefined : "button-primary"} onClick={() => void openNoahProgram("cast")}><ExternalLink size={15} aria-hidden="true" />{t(cast === "missing" ? "pcs.getCast" : "pcs.openCast")}</button>
-      </header>
-    </section>
-  );
-}
-
 /** What stands in the way between this PC and that one, if anything does. */
 function between({ pc, lets, allowed }: LinkedPc): string | null {
   if (lets === null) return t("pcs.oldCast", { pc: pc.name });
@@ -45,28 +29,32 @@ function between({ pc, lets, allowed }: LinkedPc): string | null {
   return allowed ? null : t("pcs.notAllowed", { pc: pc.name });
 }
 
-function Linked() {
-  const linked = useStore((state) => state.pcs?.linked ?? NONE);
+/** This PC, and those it is connected to now. */
+function Connected() {
+  const pcs = useStore((state) => state.pcs);
+  if (!pcs) return <Bones count={1} label={t("common.loading")} />;
+  const { cast, name, linked } = pcs;
+  const open = <Button kind={cast === "on" ? "plain" : "primary"} icon={SquareArrowOutUpRight} onClick={() => void openNoahProgram("cast")}>{t(cast === "missing" ? "pcs.getCast" : "pcs.openCast")}</Button>;
+  if (cast !== "on") {
+    return (
+      <div id="pcs" data-cast={cast}>
+        <Empty picture={<Moai of="cast" size={104} />} title={t("pcs.none")} text={<span role={cast === "stuck" ? "alert" : undefined}>{t(CAST_HINT[cast])}</span>}>{open}</Empty>
+      </div>
+    );
+  }
   return (
-    <section aria-labelledby="pcs-linked" className="pcs-section">
-      <header className="section-head"><h2 id="pcs-linked">{t("pcs.linked")}</h2></header>
-      {linked.length === 0 && <p className="hint">{t("pcs.nobody")}</p>}
-      <ul className="pcs-list">
-        {linked.map((one) => {
-          const why = between(one);
-          return (
-            <li key={one.pc.id}>
-              <Laptop size={18} aria-hidden="true" />
-              <div className="pcs-project">
-                <strong>{one.pc.name}</strong>
-                {why && <span className="hint">{why}</span>}
-              </div>
-              <span className="hint mono">{one.pc.address}</span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+    <Section title={t("pcs.linked")}>
+      <div id="pcs" data-cast={cast}>
+        <Box label={t("pcs.linked")}>
+          <Item picture={<Tile icon={Laptop} />} title={t("pcs.this", { name })} text={t(CAST_HINT[cast])} end={open} />
+          {linked.map((one) => {
+            const why = between(one);
+            return <Item key={one.pc.id} picture={<Tile icon={Laptop} />} title={one.pc.name} text={why ?? one.pc.address} end={<Badge dot tone={why ? "warn" : "good"}>{t(why ? "pcs.notReady" : "pcs.ready")}</Badge>} />;
+          })}
+          {linked.length === 0 && <li className="nothing">{t("pcs.nobody")}</li>}
+        </Box>
+      </div>
+    </Section>
   );
 }
 
@@ -76,14 +64,18 @@ function FarProjects() {
   const projects = useStore((state) => state.overview?.projects ?? NONE);
   const pulling = useStore((state) => state.pulling);
   const [found, setFound] = useState<Far | null>(null);
+  const [looking, setLooking] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
   const load = async () => {
+    setLooking(true);
     const far = await attempt(() => api.farProjects());
     if (far) setFound(far);
+    setLooking(false);
   };
   useEffect(() => {
     void load();
   }, [linked]);
+  if (linked === "") return null;
   const byId = new Map<string, FarProjectRow[]>();
   for (const row of found?.projects ?? []) byId.set(row.id, [...(byId.get(row.id) ?? []), row]);
   const here = [...byId.values()].flatMap(([row]) => (row?.here ? [row.here] : []));
@@ -98,48 +90,34 @@ function FarProjects() {
   const pullAll = () => run("*", async () => {
     for (const path of here) if (!(await pullProject(path))) break;
   });
+  const pull = (id: string, name: string) => (working === id ? t("sync.pulling") : name);
   return (
-    <section aria-labelledby="pcs-far" className="pcs-section">
-      <header className="section-head">
-        <div>
-          <h2 id="pcs-far">{t("pcs.far")}</h2>
-          <p className="hint">{t("pcs.farHint")}</p>
-        </div>
-        <div className="cli-actions">
-          <button type="button" disabled={busy} onClick={() => void load()}><RefreshCw size={15} aria-hidden="true" />{t("pcs.lookAgain")}</button>
-          {here.length > 1 && <button type="button" className="button-primary" disabled={busy} onClick={() => void pullAll()}><ArrowDownToLine size={15} aria-hidden="true" />{working === "*" ? t("sync.pulling") : t("pcs.pullAll", { count: here.length })}</button>}
-        </div>
-      </header>
-      {found === null && linked !== "" && <p className="hint">{t("common.loading")}</p>}
-      {(linked === "" || found?.projects.length === 0) && <p className="hint">{t("pcs.farNone")}</p>}
-      {linked !== "" && found?.problems.map(({ pc, why }) => <p key={pc} className="hint" data-far-problem={pc}>{`${pc}: ${rustText(why)}`}</p>)}
-      <ul className="pcs-list">
-        {[...byId.entries()].map(([id, list]) => {
-          const row = list[0]!;
-          const { here: path, alike } = row;
-          return (
-            <li key={id} data-far-project={row.name}>
-              <div className="pcs-project">
-                {path ? <button type="button" className="link" onClick={() => void openProject(path)}>{projectName(projects, path)}</button> : <strong>{row.name}</strong>}
-                <span className="hint">{t("pcs.onPcs", { pcs: list.map((one) => one.pc.name).join(", ") })}</span>
-              </div>
-              {path ? (
-                <button type="button" disabled={busy} onClick={() => void run(id, () => pullProject(path))}><ArrowDownToLine size={15} aria-hidden="true" />{working === id ? t("sync.pulling") : t("pcs.pull")}</button>
-              ) : (
-                <>
-                  {alike && <button type="button" disabled={busy} title={alike} onClick={() => void run(id, () => joinProject(alike, id))}><Link2 size={15} aria-hidden="true" />{t("pcs.join")}</button>}
-                  <button type="button" disabled={busy} onClick={() => void run(id, () => takeProject(row.pc.id, id))}><ArrowDownToLine size={15} aria-hidden="true" />{working === id ? t("sync.pulling") : t("pcs.take")}</button>
-                </>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+    <Section title={t("pcs.far")} hint={t("pcs.farHint")} actions={<>
+      {here.length > 1 && <Button id="pull-all" kind="primary" icon={ArrowDownToLine} disabled={busy} onClick={() => void pullAll()}>{pull("*", t("pcs.pullAll", { count: here.length }))}</Button>}
+      <IconButton kind="quiet" icon={RefreshCw} turning={looking} disabled={busy || looking} name={t("pcs.lookAgain")} onClick={() => void load()} />
+    </>}>
+      {found === null ? <Bones count={1} label={t("common.loading")} /> : (
+        <Box label={t("pcs.far")}>
+          {found.problems.map(({ pc, why }) => <Item key={pc} picture={<Tile icon={TriangleAlert} />} title={pc} text={<span data-far-problem={pc}>{rustText(why)}</span>} />)}
+          {found.projects.length === 0 && <li className="nothing">{t("pcs.farNone")}</li>}
+          {[...byId].map(([id, list]) => {
+            const { here: path, alike, name, pc } = list[0]!;
+            return (
+              <Item key={id} picture={<Tile icon={FolderKanban} />} title={path ? <button type="button" className="link" onClick={() => openProject(path)}>{projectName(projects, path)}</button> : name}
+                text={<span data-far-project={name}>{t("pcs.onPcs", { pcs: list.map((one) => one.pc.name).join(", ") })}</span>}
+                end={path ? <Button icon={ArrowDownToLine} disabled={busy} onClick={() => void run(id, () => pullProject(path))}>{pull(id, t("pcs.pull"))}</Button> : <>
+                  {alike && <Button icon={Link2} disabled={busy} title={alike} onClick={() => void run(id, () => joinProject(alike, id))}>{t("pcs.join")}</Button>}
+                  <Button icon={ArrowDownToLine} disabled={busy} onClick={() => void run(id, () => takeProject(pc.id, id))}>{pull(id, t("pcs.take"))}</Button>
+                </>} />
+            );
+          })}
+        </Box>
+      )}
+    </Section>
   );
 }
 
-/** The projects of this PC, ticked when the others may have them. */
+/** The projects of this PC, switched on when the others may have them. */
 function MyProjects() {
   const projects = useStore((state) => state.overview?.projects ?? NONE);
   const [shared, setShared] = useState<ReadonlySet<string> | null>(null);
@@ -157,43 +135,24 @@ function MyProjects() {
     await load();
   };
   return (
-    <section aria-labelledby="pcs-mine" className="pcs-section">
-      <header className="section-head">
-        <div>
-          <h2 id="pcs-mine">{t("pcs.mine")}</h2>
-          <p className="hint">{t("pcs.mineHint")}</p>
-        </div>
-      </header>
-      {projects.length === 0 && <p className="hint">{t("workspace.noProject")}</p>}
-      <ul className="pcs-list">
-        {projects.map((project) => (
-          <li key={project.path}>
-            <label className="check">
-              <input type="checkbox" checked={shared?.has(project.path) ?? false} disabled={shared === null} onChange={(event) => void change(project.path, event.target.checked)} />
-              {projectName(projects, project.path)}
-            </label>
-            <span className="hint mono path" title={project.path}>{project.path}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <Section title={t("pcs.mine")} hint={t("pcs.mineHint")}>
+      <div id="pcs-mine">
+        <Box plain>
+          {projects.length === 0 && <p className="nothing">{t("workspace.noProject")}</p>}
+          {projects.map(({ path }) => <Switch key={path} label={projectName(projects, path)} hint={<span className="path">{path}</span>} on={shared?.has(path) ?? false} disabled={shared === null} onChange={(on) => void change(path, on)} />)}
+        </Box>
+      </div>
+    </Section>
   );
 }
 
 export function PcsPage() {
   const on = useStore((state) => state.pcs?.cast === "on");
   return (
-    <div className="page pcs-page">
-      <header className="page-head">
-        <div>
-          <h1>{t("pcs.title")}</h1>
-          <p className="hint">{t("pcs.intro")}</p>
-        </div>
-      </header>
-      <ThisPc />
-      {on && <Linked />}
+    <Page title={t("nav.pcs")} lead={t("pcs.intro")}>
+      <Connected />
       {on && <FarProjects />}
       {on && <MyProjects />}
-    </div>
+    </Page>
   );
 }

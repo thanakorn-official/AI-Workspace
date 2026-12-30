@@ -1,204 +1,115 @@
-/** The window: a rail with the pages, the open page, the floating Instant Chat and a notice line for results and errors. */
-import { Mark } from "@noah/ui";
-import { ArrowLeft, Bot, ChartColumn, FolderKanban, KeyRound, Laptop, Maximize2, MessageCircle, Settings, Users, Workflow, X } from "lucide-react";
-import { useEffect } from "react";
+/** The window: where one can go, the open page, what is picked or asked beside it, and what is said over it. */
+import { Empty, Finder, IconButton, Moai, Shell, Side, Toasts, type Place } from "@noah/ui";
+import { Maximize2, OctagonAlert, Search } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { AccountsPage } from "./accounts/AccountsPage";
 import { AgentsPage } from "./agents/AgentsPage";
+import { useFound } from "./found";
 import { t } from "./i18n";
+import { MENU } from "./menu";
 import { PcsPage } from "./pcs/PcsPage";
-import { ClashDialog } from "./pcs/SyncBar";
+import { ClashDialog } from "./pcs/Sync";
 import { SettingsPage } from "./settings/SettingsPage";
-import { dismissNotice, go, NONE, openAgentsTab, openView, openWorkspaceHome, setChatOpen, useStore } from "./state/store";
+import { dropToast, go, openView, PROJECT_VIEWS, setChatOpen, useStore, type Page, type ProjectView } from "./state/store";
 import { TokensPage } from "./tokens/TokensPage";
+import { LeaveDialog } from "./ui/useUnsaved";
 import { ChatPage } from "./workspace/ChatPage";
-import { Finder } from "./workspace/Finder";
-import { projectName } from "./workspace/Home";
-import { ChatPanel, useChatShare } from "./workspace/ChatPanel";
-import { ProjectRail } from "./workspace/ProjectRail";
-import { WorkspacePage } from "./workspace/Workspace";
+import { ChatPanel, NewChat } from "./workspace/ChatPanel";
+import { Details } from "./workspace/Details";
+import { useFixes } from "./workspace/Fixes";
+import { Home } from "./workspace/Home";
+import { phaseOf } from "./workspace/progress-model";
+import { BackToProject, ProjectHead } from "./workspace/ProjectHead";
+import type { SetupRequest } from "./workspace/SetupDialog";
+import { VIEW_ICON, viewName, viewShort } from "./workspace/views";
+import { askSetup, WorkspacePage } from "./workspace/Workspace";
 
-type NavItem = "workspace" | "pcs" | "chat" | "agents" | "teams" | "workflows" | "accounts" | "tokens" | "settings";
+/** A page of the program, or one of the open project. */
+type Spot = Page | ProjectView;
+const isView = (spot: Spot): spot is ProjectView => (PROJECT_VIEWS as readonly string[]).includes(spot);
 
-/** Where the work is, then who does it. */
-const GROUPS: Array<{ name: "work" | "team"; items: Array<{ item: NavItem; icon: typeof Bot }> }> = [
-  {
-    name: "work",
-    items: [
-      { item: "workspace", icon: FolderKanban },
-      { item: "pcs", icon: Laptop },
-      { item: "chat", icon: MessageCircle },
-    ],
-  },
-  {
-    name: "team",
-    items: [
-      { item: "accounts", icon: KeyRound },
-      { item: "agents", icon: Bot },
-      { item: "teams", icon: Users },
-      { item: "workflows", icon: Workflow },
-      { item: "tokens", icon: ChartColumn },
-    ],
-  },
-];
-
-function open(item: NavItem) {
-  if (item === "agents" || item === "teams" || item === "workflows") {
-    go("agents");
-    openAgentsTab(item);
-  } else if (item === "workspace") {
-    openWorkspaceHome();
-  } else {
-    go(item);
-  }
-}
-
-const LABEL: Record<NavItem, () => string> = {
-  workspace: () => t("nav.workspace"),
-  pcs: () => t("nav.pcs"),
-  chat: () => t("nav.chat"),
-  agents: () => t("nav.agents"),
-  teams: () => t("nav.teams"),
-  workflows: () => t("wf.tab"),
-  accounts: () => t("nav.accounts"),
-  tokens: () => t("tokens.title"),
-  settings: () => t("nav.settings"),
+const place = (id: Page): Place<Spot> => {
+  const page = MENU.find((item) => item.id === id)!;
+  return { id, name: t(page.name), short: t(page.short), icon: page.icon };
 };
 
-function Notice() {
-  const notice = useStore((state) => state.notice);
-  useEffect(() => {
-    if (notice?.kind !== "info") return;
-    const timer = window.setTimeout(dismissNotice, 5_000);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
-  if (!notice) return null;
-  return (
-    <div className="notice" data-tone={notice.kind} role={notice.kind === "error" ? "alert" : "status"}>
-      <p>{notice.text}</p>
-      <button type="button" className="icon-button" onClick={dismissNotice} aria-label={t("common.close")}><X size={15} aria-hidden="true" /></button>
-    </div>
-  );
+/** The pages of the open project, with what waits on them. */
+function useProjectPlaces(): Place<Spot>[] {
+  const fixes = useFixes().length;
+  const tasks = useStore((state) => state.detail?.tasks.length ?? 0);
+  const done = useStore((state) => state.detail?.tasks.filter((task) => ["passed", "skipped"].includes(phaseOf(task.status))).length ?? 0);
+  return PROJECT_VIEWS.map((view) => ({
+    id: view, name: viewName(view), short: viewShort(view), icon: VIEW_ICON[view],
+    ...(view === "overview" && { count: fixes, counted: t("fix.count", { count: fixes }), tone: "warn" as const }),
+    ...(view === "tasks" && tasks > 0 && { note: `${done}/${tasks}` }),
+  }));
 }
 
-/** Instant Chat in a window above the page, opened from the logo; the same chat as the Chat page. */
-function FloatingChat() {
-  const open = useStore((state) => state.chatOpen);
-  const page = useStore((state) => state.page);
+/** Ctrl+K, from anywhere in the window. */
+function Find({ onSetup }: { onSetup: (project: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const found = useFound(onSetup);
   useEffect(() => {
-    if (!open) return;
-    const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setChatOpen(false);
+    const keys = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.code !== "KeyK") return;
+      event.preventDefault();
+      // A question that waits for an answer stays in front.
+      if (!document.querySelector("dialog[open]")) setOpen(true);
     };
-    document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
-  }, [open]);
-  const [share] = useChatShare();
-  const about = useStore((state) => state.project);
-  const projects = useStore((state) => state.overview?.projects ?? NONE);
-  if (!open || page === "chat") return null;
-  return (
-    <aside className="floating-chat" id="floating-chat" role="dialog" aria-label={t("chatpage.title")}>
-      <header>
-        <h2>{t("chatpage.title")}</h2>
-        <span className="hint floating-chat-about">{about ? projectName(projects, about) : ""}</span>
-        <button type="button" className="icon-button" onClick={() => go("chat")} title={t("chatpage.expand")} aria-label={t("chatpage.expand")}><Maximize2 size={15} aria-hidden="true" /></button>
-        <button type="button" className="icon-button" onClick={() => setChatOpen(false)} aria-label={t("common.close")}><X size={15} aria-hidden="true" /></button>
-      </header>
-      <ChatPanel share={share} />
-    </aside>
-  );
+    const asked = () => setOpen(true);
+    window.addEventListener("keydown", keys);
+    window.addEventListener(FIND, asked);
+    return () => {
+      window.removeEventListener("keydown", keys);
+      window.removeEventListener(FIND, asked);
+    };
+  }, []);
+  return open ? <Finder items={found} label={t("find.placeholder")} nothing={t("find.nothing")} onClose={() => setOpen(false)} /> : null;
 }
-
-/** The program's own pages. An open project has a menu of its own (`ProjectRail`), and a way back to it here. */
-function MainRail() {
-  const page = useStore((state) => state.page);
-  const chatOpen = useStore((state) => state.chatOpen);
-  const agentsTab = useStore((state) => state.agentsTab);
-  const project = useStore((state) => (state.inProject ? state.project : null));
-  const view = useStore((state) => state.view);
-  const projects = useStore((state) => state.overview?.projects ?? NONE);
-  const current: NavItem = page === "agents" ? agentsTab : page;
-  return (
-    <nav className="rail" aria-label={t("nav.label")}>
-      <button
-        type="button"
-        className="logo-button"
-        aria-expanded={chatOpen && page !== "chat"}
-        aria-controls="floating-chat"
-        aria-label={t("chatpage.toggle")}
-        title={t("chatpage.toggle")}
-        onClick={() => (page === "chat" ? undefined : setChatOpen(!chatOpen))}
-      >
-        <Mark of="workspace" size={32} />
-        <span className="wordmark">AI Workspace</span>
-      </button>
-      {project && (
-        <button type="button" id="back-to-project" className="rail-return" title={t("rail.return", { name: projectName(projects, project) })} onClick={() => openView(view)}>
-          <ArrowLeft size={17} aria-hidden="true" />
-          <span>{t("rail.return", { name: projectName(projects, project) })}</span>
-        </button>
-      )}
-      {GROUPS.map(({ name, items }) => (
-        <ul key={name} aria-label={t(`nav.${name}`)}>
-          <li className="rail-heading" aria-hidden="true">{t(`nav.${name}`)}</li>
-          {items.map(({ item, icon: Icon }) => (
-            <li key={item}>
-              <button type="button" data-page={item} title={LABEL[item]()} aria-current={current === item ? "page" : undefined} onClick={() => open(item)}>
-                <Icon size={17} aria-hidden="true" />
-                <span>{LABEL[item]()}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ))}
-      <ul className="rail-end">
-        <li>
-          <button type="button" data-page="settings" title={LABEL.settings()} aria-current={current === "settings" ? "page" : undefined} onClick={() => open("settings")}>
-            <Settings size={17} aria-hidden="true" />
-            <span>{LABEL.settings()}</span>
-          </button>
-        </li>
-      </ul>
-    </nav>
-  );
-}
+const FIND = "noah:find";
 
 export function App() {
   const page = useStore((state) => state.page);
   const loadError = useStore((state) => state.loadError);
-  const project = useStore((state) => (state.inProject && state.page === "workspace" ? state.project : null));
-  // Re-render every page in the new language.
+  const open = useStore((state) => (state.inProject ? state.project : null));
+  const view = useStore((state) => state.view);
+  const picked = useStore((state) => state.picked);
+  const chatOpen = useStore((state) => state.chatOpen);
+  const toasts = useStore((state) => state.toasts);
+  // Every page is drawn again in the new language.
   const language = useStore((state) => state.language);
+  const [asking, setAsking] = useState<SetupRequest | null>(null);
+  const setup = useCallback((project: string) => void askSetup(project, (request) => { openView("overview"); setAsking(request); }), []);
+  const views = useProjectPlaces();
+  const inside = page === "workspace" ? open : null;
+  const main = MENU.filter(({ id }) => id !== "settings").map(({ id }) => place(id));
 
   return (
     <div className="app" key={language}>
-      {project ? <ProjectRail project={project} /> : <MainRail />}
-      <main className="page-host">
-        {loadError ? (
-          <div className="fatal" role="alert">
-            <h1>{t("error.title")}</h1>
-            <p>{t("error.load", { message: loadError })}</p>
-          </div>
-        ) : page === "workspace" ? (
-          <WorkspacePage />
-        ) : page === "pcs" ? (
-          <PcsPage />
-        ) : page === "chat" ? (
-          <ChatPage />
-        ) : page === "agents" ? (
-          <AgentsPage />
-        ) : page === "accounts" ? (
-          <AccountsPage />
-        ) : page === "tokens" ? (
-          <TokensPage />
-        ) : (
-          <SettingsPage />
+      <Shell<Spot> brand={<><Moai of="workspace" size={28} /><span>AI Workspace</span></>} label={t("nav.label")} skip={t("nav.skip")} more={t("nav.more")}
+        search={{ name: t("find.title"), keys: "Ctrl K", icon: Search, run: () => window.dispatchEvent(new Event(FIND)) }}
+        head={inside ? <ProjectHead project={inside} /> : open && <BackToProject project={open} />}
+        places={inside ? views : main} foot={inside ? [place("agents"), place("accounts"), place("settings")] : [place("settings")]}
+        at={inside ? view : page} onGo={(to) => (isView(to) ? openView(to) : MENU.find(({ id }) => id === to)?.open())}>
+        {loadError ? <Empty picture={<OctagonAlert size={28} aria-hidden="true" />} title={t("error.title")} text={t("error.load", { message: loadError })} />
+          : page === "workspace" ? (inside ? <WorkspacePage key={inside} project={inside} asking={asking} onAsk={setAsking} /> : <Home />)
+          : page === "pcs" ? <PcsPage />
+          : page === "chat" ? <ChatPage />
+          : page === "agents" ? <AgentsPage />
+          : page === "accounts" ? <AccountsPage />
+          : page === "tokens" ? <TokensPage />
+          : <SettingsPage />}
+        {inside && picked !== null && <Details picked={picked} />}
+        {inside && chatOpen && (
+          <Side room of="chat" title={t("chatpage.ask")} close={{ name: t("chatpage.close"), run: () => setChatOpen(false) }} actions={<><NewChat bare /><IconButton small kind="quiet" icon={Maximize2} name={t("chatpage.expand")} onClick={() => go("chat")} /></>}>
+            <ChatPanel />
+          </Side>
         )}
-      </main>
-      <FloatingChat />
-      <Finder />
+      </Shell>
+      <Find onSetup={setup} />
       <ClashDialog />
-      <Notice />
+      <LeaveDialog />
+      <Toasts toasts={toasts} closeName={t("common.close")} onDrop={dropToast} />
     </div>
   );
 }

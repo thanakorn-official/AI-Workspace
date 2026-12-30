@@ -4,7 +4,7 @@ import { language, t } from "../i18n";
 import { used } from "./tokens-model";
 
 export function short(count: number): string {
-  return new Intl.NumberFormat(language() === "th" ? "th-TH" : "en-GB", { notation: count < 10_000 ? "standard" : "compact", maximumFractionDigits: 1 }).format(count);
+  return new Intl.NumberFormat(language() === "th" ? "th-TH" : "en", { notation: count < 10_000 ? "standard" : "compact", maximumFractionDigits: 1 }).format(count);
 }
 
 export function TokenNote({ use }: { use: TokenUse }) {

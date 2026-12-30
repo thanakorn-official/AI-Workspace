@@ -2,6 +2,7 @@
  * Project memory: notes the user keeps for the project. Agents set to use project memory get them
  * in every call of a run started after they are saved.
  */
+import { Button } from "@noah/ui";
 import { Save } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api";
@@ -31,8 +32,7 @@ export function MemoryPanel() {
     };
   }, [project]);
 
-  if (!project) return <p className="hint panel-empty">{t("memory.noProject")}</p>;
-  if (saved === null) return <p className="hint panel-empty">{t("common.loading")}</p>;
+  if (!project || saved === null) return <p className="nothing" role="status">{t("common.loading")}</p>;
 
   const length = [...draft].length;
   const save = async () => {
@@ -49,24 +49,12 @@ export function MemoryPanel() {
   return (
     <form className="memory" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <label htmlFor="project-memory">{t("memory.label")}</label>
-      <p className="hint" id="project-memory-hint">{t("memory.hint")}</p>
-      <textarea
-        id="project-memory"
-        value={draft}
-        rows={14}
-        aria-describedby="project-memory-hint project-memory-count"
-        placeholder={t("memory.placeholder")}
-        onChange={(event) => setDraft(event.target.value)}
-      />
-      <div className="form-actions">
-        <span id="project-memory-count" className="hint" data-over={length > LIMIT || undefined}>
-          {t("memory.count", { count: length.toLocaleString(), limit: LIMIT.toLocaleString() })}
-        </span>
-        <button type="submit" className="button-primary" disabled={saving || draft === saved || length > LIMIT}>
-          <Save size={15} aria-hidden="true" />
-          {saving ? t("common.saving") : t("common.save")}
-        </button>
-      </div>
+      <p id="project-memory-hint">{t("memory.hint")}</p>
+      <textarea id="project-memory" value={draft} aria-describedby="project-memory-hint project-memory-count" placeholder={t("memory.placeholder")} onChange={(event) => setDraft(event.target.value)} />
+      <footer>
+        <span id="project-memory-count" data-over={length > LIMIT ? "" : undefined}>{t("memory.count", { count: length.toLocaleString(), limit: LIMIT.toLocaleString() })}</span>
+        <Button type="submit" kind="primary" icon={Save} disabled={saving || draft === saved || length > LIMIT}>{saving ? t("common.saving") : t("common.save")}</Button>
+      </footer>
     </form>
   );
 }

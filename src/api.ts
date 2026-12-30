@@ -9,6 +9,7 @@ import type { ChatMessage } from "./bindings/ChatMessage";
 import type { FarProjects } from "./bindings/FarProjects";
 import type { GroupPolicy } from "./bindings/GroupPolicy";
 import type { ImportReport } from "./bindings/ImportReport";
+import type { Look } from "./bindings/Look";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { NoahProgram } from "./bindings/NoahProgram";
 import type { Opened } from "./bindings/Opened";
@@ -81,6 +82,8 @@ export const api = {
   pickProjectFolder: () => invoke<ProjectRow | null>("pick_project_folder"),
   addProject: (path: string) => invoke<ProjectRow>("add_project", { path }),
   removeProjects: (paths: string[]) => invoke<ProjectRow[]>("remove_projects", { paths }),
+  /** Takes back `removeProjects`: each as it was, with its name and its place. */
+  putBackProjects: (projects: readonly ProjectRow[]) => invoke<ProjectRow[]>("put_back_projects", { projects }),
   renameProject: (path: string, name: string) => invoke<ProjectRow[]>("rename_project", { path, name }),
   trashProject: (path: string) => invoke<ProjectRow[]>("trash_project", { path }),
   revealProject: (path: string) => invoke<void>("reveal_project", { path }),
@@ -162,6 +165,10 @@ export const api = {
   backupOrder: () => invoke<PriorityEntry[]>("get_backup_order"),
   /** NOAH or its Chat; says what was opened when the program is not installed. */
   openNoahProgram: (program: NoahProgram) => invoke<Opened>("open_noah_program", { program }),
+  /** Opens a page in the browser. */
+  openLink: (url: string) => invoke<void>("open_link", { url }),
+  /** The frame of the window takes the look of the page. */
+  setLook: (look: Look) => invoke<void>("set_look", { look }),
   autoUpdate: () => invoke<boolean>("auto_update"),
   setAutoUpdate: (on: boolean) => invoke<void>("set_auto_update", { on }),
   selfUpdateState: () => invoke<SelfUpdate>("self_update_state"),
