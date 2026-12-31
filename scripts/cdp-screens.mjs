@@ -69,6 +69,8 @@ async function waitFor(expression, timeout = 15_000) {
 await send("Runtime.enable");
 await send("Page.enable");
 await mkdir(out, { recursive: true });
+// Right after the start the window has no page of its own yet, and then nothing may be kept.
+await waitFor(`document.querySelectorAll(".ui-nav [data-to]").length >= ${pages.length}`, 60_000);
 
 // What the page looks like to a reader: unnamed controls, clipped text and, in Thai, Latin-only text.
 const audit = `(() => {
