@@ -317,6 +317,21 @@ of the tree); `Workspace.tsx` draws the page from them, with the details of what
 - **Usage by work** (`noah-store/src/work.rs`, command `work_usage`) adds up the token events of runs and chats kept
   in the database. It is apart from the Usage page's numbers for every CLI, which come from the CLIs' own logs.
 
+## Terminals and programs
+
+The project page "Programs" opens terminals and programs in the project's folder and shows which are still open
+(`src-tauri/src/tools.rs`, `src/workspace/Programs.tsx`).
+
+- **What is open is told by windows, not processes.** VS Code, Windows Terminal and Explorer hand over to a copy that
+  runs already, and the process that was started ends at once. So the windows there are (`noah_kit::windows_open`) are
+  noted before the start, and the first new one of the right program belongs to the press. When none comes within
+  three seconds and a window of that program is in front, it is that one: the folder was open in it.
+- A program of the Start menu is known by the name Windows gives its windows, or else by being the first new window of a
+  process that had none.
+- `settle` holds these rules and has no clock or Windows in it, so the tests give it both. A thread looks every
+  1.5 seconds, only while something is open, and sends `noah://tools` when the list changed.
+- What is open is kept as the setting `tools.open`. The next start takes up each window that still is the same one.
+
 ## Not built yet
 
 - Messages from Rust that the window does not know yet are shown in English

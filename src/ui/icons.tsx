@@ -19,10 +19,10 @@ import {
   Dog, Rabbit, Turtle, Squirrel, Rat, Snail, Cherry, Citrus, Carrot, Cookie, Cake, Pickaxe, Shovel, Wand2, Stamp, Sticker,
   Siren, Signpost, Sigma, Pi, Parentheses, Regex, Braces, Brackets, FileCode, FileSearch, FileCheck, FileLock, GitMerge,
   GitPullRequest, GitCommit, Variable, TerminalSquare, SquareCode, ShieldCheck, ShieldAlert, Radiation, Skull, Ghost,
-  Glasses, Layout, LayoutGrid, LineChart, MapPin, Navigation, Sailboat, type LucideIcon,
-} from "lucide-react";
+  Glasses, Layout, LayoutGrid, LineChart, MapPin, Navigation, Sailboat, type Icon,
+} from "@noah/ui/signs";
 
-export const ICONS: Record<string, LucideIcon> = {
+export const ICONS: Record<string, Icon> = {
   anchor: Anchor, bell: Bell, binary: Binary, "book-open": BookOpen, bot: Bot, brain: Brain,
   briefcase: Briefcase, bug: Bug, camera: Camera, circle: Circle, "circle-check": CircleCheck, cloud: Cloud, code: Code,
   coffee: Coffee, compass: Compass, cpu: Cpu, crown: Crown, database: Database, eye: Eye, "file-text": FileText, flag: Flag,

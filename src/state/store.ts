@@ -5,13 +5,14 @@
 import type { Toast } from "@noah/ui";
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { api, CHAT_EVENT, ENGINE_EVENT, errorText, PCS_EVENT, RUN_ERROR_EVENT, SELF_UPDATE_EVENT, type ChatStreamEvent, type RunErrorEvent, type SelfUpdate } from "../api";
+import { api, CHAT_EVENT, ENGINE_EVENT, errorText, PCS_EVENT, RUN_ERROR_EVENT, SELF_UPDATE_EVENT, TOOLS_EVENT, type ChatStreamEvent, type RunErrorEvent, type SelfUpdate } from "../api";
 import type { AgentDefinition } from "../bindings/AgentDefinition";
 import type { Team } from "../bindings/Team";
 import type { ChatMessage } from "../bindings/ChatMessage";
 import type { EngineEvent } from "../bindings/EngineEvent";
 import type { GroupPolicy } from "../bindings/GroupPolicy";
 import type { NoahProgram } from "../bindings/NoahProgram";
+import type { OpenTool } from "../bindings/OpenTool";
 import type { Overview } from "../bindings/Overview";
 import type { Pcs } from "../bindings/Pcs";
 import type { Prefer } from "../bindings/Prefer";
@@ -20,6 +21,8 @@ import type { ProjectSharing } from "../bindings/ProjectSharing";
 import type { RunDetail } from "../bindings/RunDetail";
 import type { ProviderId } from "../bindings/ProviderId";
 import type { SessionSummary } from "../bindings/SessionSummary";
+import type { Tool } from "../bindings/Tool";
+import type { ToolsEvent } from "../bindings/ToolsEvent";
 import type { WorkflowDefinition } from "../bindings/WorkflowDefinition";
 import type { WorkflowIssue } from "../bindings/WorkflowIssue";
 import { setLanguage as setDictionary, language as savedLanguage, t, type Language } from "../i18n";
@@ -32,7 +35,7 @@ export const isCli = (id: string): id is ProviderId => (CLIS as readonly string[
 export type Page = "workspace" | "pcs" | "chat" | "agents" | "accounts" | "tokens" | "settings";
 export type Theme = "auto" | "light" | "dark";
 /** The pages of an open project, in the order of its menu. */
-export const PROJECT_VIEWS = ["overview", "workflow", "tasks", "history", "files", "knowledge", "usage"] as const;
+export const PROJECT_VIEWS = ["overview", "workflow", "tasks", "history", "files", "programs", "knowledge", "usage"] as const;
 export type ProjectView = (typeof PROJECT_VIEWS)[number];
 /** Those that are about the open run: what is picked in one stays open in the others. */
 const RUN_VIEWS: readonly ProjectView[] = ["workflow", "tasks", "history"];
@@ -104,6 +107,10 @@ export interface State {
   /** What waits until the user has said that those changes may go. */
   leaving: (() => void) | null;
   toasts: readonly Toast[];
+  /** What can be opened from a project; `null` until it was looked for. */
+  tools: Tool[] | null;
+  /** What was opened from any project and still is, the newest first. */
+  opened: OpenTool[];
   /** This PC among the user's PCs. */
   pcs: Pcs | null;
   /** How the open project compares with the other PCs; `null` until they were asked. */
@@ -180,6 +187,8 @@ let state: State = {
   unsaved: false,
   leaving: null,
   toasts: [],
+  tools: null,
+  opened: [],
   pcs: null,
   sharing: null,
   pulling: false,
@@ -362,6 +371,11 @@ export async function init(): Promise<void> {
   const selfUpdate = await attempt(() => api.selfUpdateState());
   if (selfUpdate) set({ selfUpdate });
   await listen<EngineEvent>(ENGINE_EVENT, (event) => onEngineEvent(event.payload));
+  await listen<ToolsEvent>(TOOLS_EVENT, (event) => {
+    set({ opened: event.payload.open });
+    for (const name of event.payload.unseen) notify("info", t("programs.unseen", { name }));
+  });
+  void attempt(loadTools);
   await listen(PCS_EVENT, () => void loadPcs());
   await attempt(loadPcs);
   await listen<RunErrorEvent>(RUN_ERROR_EVENT, (event) => {
@@ -422,6 +436,35 @@ export async function trashProject(path: string): Promise<boolean> {
 
 export async function revealProject(path: string): Promise<void> {
   await attempt(() => api.revealProject(path));
+}
+
+// ----- terminals and programs, opened in the project's folder
+
+async function loadTools(): Promise<void> {
+  const [tools, opened] = await Promise.all([api.listTools(), api.openTools()]);
+  set({ tools, opened });
+}
+
+export async function openTool(id: string): Promise<void> {
+  const project = state.project;
+  if (!project) return;
+  const opened = await attempt(() => api.openTool(project, id));
+  if (opened) set({ opened });
+}
+
+export async function showTool(key: number): Promise<void> {
+  await attempt(() => api.showOpenTool(key));
+}
+
+/** Asks it to close. It leaves the list when its window is gone: a program with unsaved work asks first. */
+export async function closeTool(key: number): Promise<void> {
+  await attempt(() => api.closeOpenTool(key));
+}
+
+export async function saveOwnTools(paths: readonly string[]): Promise<boolean> {
+  const tools = await attempt(() => api.saveOwnTools(paths));
+  if (tools) set({ tools });
+  return tools !== undefined;
 }
 
 /** Opens a project of the list. */

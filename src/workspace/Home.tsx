@@ -1,6 +1,6 @@
 /** The projects AI Workspace knows. Opening one shows its work and the box for the next task. */
 import { Button, Dialog, Empty, Field, Form, IconButton, Menu, Page, Pick, SearchField, Select, Several, Tile, useMarquee } from "@noah/ui";
-import { Ellipsis, FolderOpen, FolderPlus, LayoutGrid, ListMinus, Pencil, Rows3, Trash2, X } from "lucide-react";
+import { Ellipsis, FolderOpen, FolderPlus, LayoutGrid, ListMinus, Pencil, Rows3, Trash2, X } from "@noah/ui/signs";
 import { useMemo, useState } from "react";
 import type { ProjectRow } from "../bindings/ProjectRow";
 import { t } from "../i18n";

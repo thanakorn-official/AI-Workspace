@@ -458,7 +458,7 @@ try {
   const setup = (await page.invoke("project_setup", { project })).setup;
   check("the answers are kept for the project", setup?.about === "A site for a lemonade stand." && setup.keepOut.join() === "private/**" && setup.untilDone && !setup.askEveryTime, JSON.stringify(setup));
   check("the box for the next task is under the tree", await page.ev(`${$("#task-box")}.getBoundingClientRect().top >= ${$(".panels")}.getBoundingClientRect().bottom - 1 && ${$("#task-box")}.getBoundingClientRect().bottom <= window.innerHeight`));
-  check("the project's menu names its pages, with the tasks counted", await page.ev(`${$$(".ui-nav [data-to]")}.map((item) => item.dataset.to).join() === "overview,workflow,tasks,history,files,knowledge,usage,agents,accounts,settings" && ${$(".ui-nav [data-to=tasks] small")}.textContent === "2/2"`));
+  check("the project's menu names its pages, with the tasks counted", await page.ev(`${$$(".ui-nav [data-to]")}.map((item) => item.dataset.to).join() === "overview,workflow,tasks,history,files,programs,knowledge,usage,agents,accounts,settings" && ${$(".ui-nav [data-to=tasks] small")}.textContent === "2/2"`));
   check("the run went through plan, do and check", await page.ev(`${$$("#run-flow .run-steps > span")}.map((step) => step.dataset.state).join() === "done,done,done" && ${$("#run-flow b")}.title === "2 of 2 done"`));
   await page.click($("#see-files"));
   check("a finished run leads to the files it changed", await page.waitFor(`${$("#panel-files")}?.hidden === false && ${$(".ui-nav [data-to=files]")}.getAttribute("aria-current") === "page" && ${$$("#git-files li")}.map((file) => file.dataset.file).join() === "menu.html,style.css"`));
@@ -918,9 +918,10 @@ try {
   check("the settings of an agent name what it can do once, and drop effort, memory and levels", await page.ev(`(() => { const names = ${$$(".ui-side :is(label, legend)")}.map((name) => name.textContent); return ${there(".ui-side textarea[name=skill]")} && ${there(".ui-side select[name=model]")} && !names.some((name) => ["Specialty", "Description", "Goal", "Reasoning effort", "Level"].includes(name)); })()`));
   await page.click(theSide(".named [popovertarget]"));
   check("many icons are there to pick from", await page.waitFor(`${$$(".icons button")}.length >= 200`));
+  const rocket = await page.ev(`${$(".icons button[title=rocket] path")}.getAttribute("d")`);
   await page.click($(".icons button[title=rocket]"));
   await saveAgent();
-  check("the agent keeps the icon it was given", await page.waitFor(`!!${agentRow("development")}.querySelector("svg.lucide-rocket")`));
+  check("the agent keeps the icon it was given", await page.waitFor(`[...${agentRow("development")}.querySelectorAll("svg path")].some((path) => path.getAttribute("d") === ${JSON.stringify(rocket)})`));
   check("a shipped agent has its own icon from the start", (await page.invoke("list_agents", {})).filter((one) => one.builtIn && one.icon !== "").length >= 15);
   check("there is no Leader agent", (await agent("leader")) === undefined);
   await page.click(`${agentRow("development")}.querySelector(".ui-switch input")`);

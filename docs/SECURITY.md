@@ -18,7 +18,8 @@ after hash checks. The product owner chose the change.
   no remote content, and connections only to Tauri's IPC.
 - It gets Tauri's core basics and AI Workspace's own commands (`src-tauri/capabilities/default.json`).
   There is no file system, shell, HTTP or opener plugin.
-- It holds no secrets and cannot start programs.
+- It holds no secrets and cannot start a program of its choice, only ask for one from a list (see
+  [Terminals and programs](#terminals-and-programs)).
 - Commands that take a project path accept only folders the user added (`known_project`), and
   never a drive root.
 - Shift and click on a project on Home moves its whole folder to the Recycle Bin without asking.
@@ -32,6 +33,21 @@ after hash checks. The product owner chose the change.
 - Files for backup, restore and export are chosen in the system's own dialogs, which run in Rust.
   The window cannot name a file to write or restore. A restore uses the file chosen in that dialog
   and inspected, after the user confirms.
+
+## Terminals and programs
+
+The page "Programs" of a project opens terminals and programs for the user (`src-tauri/src/tools.rs`).
+
+- Only a press of the user opens one. Nothing an agent, a CLI, a file of the project or another PC says can.
+- The window names a tool by an id from the list Rust gave it, never a file, a command or arguments. The list holds the
+  programs written down in `tools.rs`, looked for where their installers put them, and those the user ticked. Those
+  can only come from the Start menu as Windows lists it.
+- A known program starts from its absolute path, without a shell, in a folder the user added (`known_project`) or with
+  that folder as its one argument. It runs as the user, with the user's environment, like one from the Start menu:
+  what is typed into a terminal there is not watched or held back by AI Workspace.
+- AI Workspace reads the titles of the windows that came from a press, to show what is open. Titles are shown and not
+  stored. Kept in the database are the tool, the project, the time, and the numbers Windows gave the window.
+- "Close" asks the window as its own X does, so a program with unsaved work asks first. No process is ended.
 
 ## Starting a CLI
 

@@ -1,6 +1,6 @@
 /** The project's place among the user's PCs, with the one button that brings it up to date. */
 import { Button, Dialog, IconButton, Item, Tile } from "@noah/ui";
-import { ArrowDownToLine, Laptop, Undo2 } from "lucide-react";
+import { ArrowDownToLine, Laptop, Undo2 } from "@noah/ui/signs";
 import { useEffect } from "react";
 import { t } from "../i18n";
 import { rustText } from "../i18n/rust-text";

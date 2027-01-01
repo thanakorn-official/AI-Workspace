@@ -1,6 +1,6 @@
 /** What waits for the user: what went wrong, how to put it right, and the button that does it. */
 import { Button, Note } from "@noah/ui";
-import { Download, OctagonAlert, Play, RotateCcw, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Download, OctagonAlert, Play, RotateCcw, TriangleAlert, type Icon } from "@noah/ui/signs";
 import { useMemo } from "react";
 import { t } from "../i18n";
 import { rustText } from "../i18n/rust-text";
@@ -14,7 +14,7 @@ export function useFixes(): Fix[] {
   return useMemo(() => fixesOf(detail, engineProblem), [detail, engineProblem]);
 }
 
-const ICONS: Partial<Record<FixAction, LucideIcon>> = { retry: RotateCcw, resume: Play, git: Download };
+const ICONS: Partial<Record<FixAction, Icon>> = { retry: RotateCcw, resume: Play, git: Download };
 const GIT = "https://git-scm.com/downloads/win";
 
 function act(action: FixAction): void {
@@ -61,11 +61,11 @@ export function Fixes({ fixes }: { fixes: readonly Fix[] }) {
   return (
     <ul className="fixes" aria-label={t("fix.title")}>
       {fixes.map((fix) => {
-        const Icon = fix.tone === "danger" ? OctagonAlert : TriangleAlert;
+        const Sign = fix.tone === "danger" ? OctagonAlert : TriangleAlert;
         const how = fixHow(fix);
         return (
           <li key={fix.id} data-tone={fix.tone} data-kind={fix.kind}>
-            <Icon size={20} aria-hidden="true" />
+            <Sign size={20} aria-hidden="true" />
             <div>
               <h3>{fix.task ? fix.task.task.title : fixReason(fix)}</h3>
               {fix.task && <p>{fixReason(fix)}</p>}

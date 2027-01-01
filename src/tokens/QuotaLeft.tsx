@@ -1,6 +1,6 @@
 /** How much of each signed-in account's limits is used, side by side. */
 import { Bones, Button, Empty, IconButton, Problem, Section } from "@noah/ui";
-import { KeyRound, RefreshCw } from "lucide-react";
+import { KeyRound, RefreshCw } from "@noah/ui/signs";
 import { useCallback, useEffect, useState } from "react";
 import { Limits } from "../accounts/Limits";
 import { api, errorText } from "../api";

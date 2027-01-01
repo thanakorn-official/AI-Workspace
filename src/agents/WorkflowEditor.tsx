@@ -1,7 +1,7 @@
 /** One workflow, drawn: its steps, the picked one's settings beside them, and what still keeps it from running. Rust
  *  checks it after every change and again before a run. */
 import { Badge, Button, Dialog, Field, Form, Menu, Note, Page } from "@noah/ui";
-import { Ellipsis, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Ellipsis, Pencil, Plus, Trash2, TriangleAlert } from "@noah/ui/signs";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { WorkflowDefinition } from "../bindings/WorkflowDefinition";

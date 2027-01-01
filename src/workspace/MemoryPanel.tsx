@@ -3,7 +3,7 @@
  * in every call of a run started after they are saved.
  */
 import { Button } from "@noah/ui";
-import { Save } from "lucide-react";
+import { Save } from "@noah/ui/signs";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { t } from "../i18n";

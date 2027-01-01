@@ -13,6 +13,7 @@ mod providers;
 mod runs;
 mod setup;
 mod tokens;
+mod tools;
 mod updates;
 mod workflows;
 
@@ -58,6 +59,8 @@ struct AppState {
     data: data::DataState,
     /// The connection to the user's other PCs.
     pcs: pcs::PcsState,
+    /// The terminals and programs that were opened from a project.
+    tools: tools::ToolsState,
     /// Held while the CLIs' logs are read, so it happens once at a time.
     reading_tokens: Mutex<()>,
 }
@@ -356,6 +359,7 @@ pub fn run() {
                 chat: chat::ChatState::new(source_env.clone(), accounts.clone()),
                 accounts,
                 data: data::DataState::default(),
+                tools: tools::ToolsState::default(),
                 reading_tokens: Mutex::default(),
                 source_env,
             });
@@ -363,6 +367,8 @@ pub fn run() {
             // On a thread of its own: the window does not wait for Cast.
             let handle = app.handle().clone();
             std::thread::spawn(move || pcs::connect(&handle));
+            let handle = app.handle().clone();
+            std::thread::spawn(move || tools::resume(&handle));
             if test_dir().is_none() {
                 selfupdate::watch(app.handle(), updates::automatic);
             }
@@ -428,6 +434,13 @@ pub fn run() {
             chat::chat_clear,
             programs::open_noah_program,
             programs::open_link,
+            tools::list_tools,
+            tools::start_menu_apps,
+            tools::save_own_tools,
+            tools::open_tools,
+            tools::open_tool,
+            tools::show_open_tool,
+            tools::close_open_tool,
             set_look,
             tokens::token_report,
             tokens::work_usage,

@@ -1,6 +1,6 @@
 /** One team, beside the list: what it is for, and its levels with the agents on each. */
 import { Badge, Button, Check, Field, Form, Hint, IconButton, Popover, SearchField, Side, Switch, TextArea } from "@noah/ui";
-import { ArrowDown, ArrowUp, Plus, Trash2, UserPlus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Trash2, UserPlus, X } from "@noah/ui/signs";
 import { useId, useState } from "react";
 import type { AgentDefinition } from "../bindings/AgentDefinition";
 import type { Team } from "../bindings/Team";

@@ -2471,7 +2471,7 @@ dependencies = [
 
 [[package]]
 name = "noah"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "noah-core",
  "noah-engine",
@@ -2498,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "noah-core"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2508,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "noah-engine"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "futures-util",
  "noah-core",
@@ -2525,7 +2525,7 @@ dependencies = [
 
 [[package]]
 name = "noah-gitops"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "noah-core",
  "serde",
@@ -2536,9 +2536,10 @@ dependencies = [
 
 [[package]]
 name = "noah-kit"
-version = "0.12.0"
-source = "git+https://github.com/thanakorn-official/NOAH?rev=debc53dd0551dc1c2dee0f8655587a8279cd4d4a#debc53dd0551dc1c2dee0f8655587a8279cd4d4a"
+version = "0.13.0"
+source = "git+https://github.com/thanakorn-official/NOAH?rev=dd09f25a8c014ad977488cb0906390cf6798d99d#dd09f25a8c014ad977488cb0906390cf6798d99d"
 dependencies = [
+ "png",
  "serde",
  "serde_json",
  "tauri",
@@ -2550,7 +2551,7 @@ dependencies = [
 
 [[package]]
 name = "noah-peers"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "castnoah-share",
  "noah-gitops",
@@ -2562,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "noah-providers"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "noah-core",
  "serde",
@@ -2576,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "noah-store"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "noah-core",
  "rusqlite",
@@ -2590,7 +2591,7 @@ dependencies = [
 
 [[package]]
 name = "noah-tokens"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "rusqlite",
  "serde",

@@ -1,6 +1,7 @@
 /** The window: where one can go, the open page, what is picked or asked beside it, and what is said over it. */
 import { Empty, Finder, IconButton, Moai, Shell, Side, Toasts, type Place } from "@noah/ui";
-import { Maximize2, OctagonAlert, Search } from "lucide-react";
+import { Maximize2, OctagonAlert, Search } from "@noah/ui/signs";
+import { workspace as statue } from "@noah/ui/statues/workspace";
 import { useCallback, useEffect, useState } from "react";
 import { AccountsPage } from "./accounts/AccountsPage";
 import { AgentsPage } from "./agents/AgentsPage";
@@ -38,9 +39,11 @@ function useProjectPlaces(): Place<Spot>[] {
   const fixes = useFixes().length;
   const tasks = useStore((state) => state.detail?.tasks.length ?? 0);
   const done = useStore((state) => state.detail?.tasks.filter((task) => ["passed", "skipped"].includes(phaseOf(task.status))).length ?? 0);
+  const opened = useStore((state) => state.opened.filter((one) => one.project === state.project).length);
   return PROJECT_VIEWS.map((view) => ({
     id: view, name: viewName(view), short: viewShort(view), icon: VIEW_ICON[view],
     ...(view === "overview" && { count: fixes, counted: t("fix.count", { count: fixes }), tone: "warn" as const }),
+    ...(view === "programs" && { count: opened, counted: t("programs.count", { count: opened }) }),
     ...(view === "tasks" && tasks > 0 && { note: `${done}/${tasks}` }),
   }));
 }
@@ -86,7 +89,7 @@ export function App() {
 
   return (
     <div className="app" key={language}>
-      <Shell<Spot> brand={<><Moai of="workspace" size={28} /><span>AI Workspace</span></>} label={t("nav.label")} skip={t("nav.skip")} more={t("nav.more")}
+      <Shell<Spot> brand={<><Moai of={statue} size={38} /><span>AI Workspace</span></>} label={t("nav.label")} skip={t("nav.skip")} more={t("nav.more")}
         search={{ name: t("find.title"), keys: "Ctrl K", icon: Search, run: () => window.dispatchEvent(new Event(FIND)) }}
         head={inside ? <ProjectHead project={inside} /> : open && <BackToProject project={open} />}
         places={inside ? views : main} foot={inside ? [place("agents"), place("accounts"), place("settings")] : [place("settings")]}

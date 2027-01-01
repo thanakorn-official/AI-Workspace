@@ -1,6 +1,6 @@
 /** Instant Chat as a page of its own: pick a project and ask about it. In an open project the same chat opens beside it. */
 import { Button, Page, Select } from "@noah/ui";
-import { SquareArrowOutUpRight } from "lucide-react";
+import { SquareArrowOutUpRight } from "@noah/ui/signs";
 import { t } from "../i18n";
 import { NONE, openNoahProgram, selectProject, useStore } from "../state/store";
 import { ChatPanel, NewChat } from "./ChatPanel";

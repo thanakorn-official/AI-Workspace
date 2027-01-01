@@ -1,6 +1,7 @@
 /** The user's PCs, which Cast connects: what each shares, and bringing projects over from each other. */
 import { Badge, Box, Bones, Button, Empty, IconButton, Item, Moai, Page, Section, Switch, Tile } from "@noah/ui";
-import { ArrowDownToLine, FolderKanban, Laptop, Link2, RefreshCw, SquareArrowOutUpRight, TriangleAlert } from "lucide-react";
+import { ArrowDownToLine, FolderKanban, Laptop, Link2, RefreshCw, SquareArrowOutUpRight, TriangleAlert } from "@noah/ui/signs";
+import { cast as statue } from "@noah/ui/statues/cast";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { CastNow } from "../bindings/CastNow";
@@ -38,7 +39,7 @@ function Connected() {
   if (cast !== "on") {
     return (
       <div id="pcs" data-cast={cast}>
-        <Empty picture={<Moai of="cast" size={104} />} title={t("pcs.none")} text={<span role={cast === "stuck" ? "alert" : undefined}>{t(CAST_HINT[cast])}</span>}>{open}</Empty>
+        <Empty picture={<Moai of={statue} size={120} />} title={t("pcs.none")} text={<span role={cast === "stuck" ? "alert" : undefined}>{t(CAST_HINT[cast])}</span>}>{open}</Empty>
       </div>
     );
   }

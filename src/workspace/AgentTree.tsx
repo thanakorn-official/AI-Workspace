@@ -1,6 +1,6 @@
 /** The Agent Tree: who works on what, live. Drag to move; the mouse wheel (around the pointer) or the buttons zoom. */
 import { IconButton, Popover } from "@noah/ui";
-import { ChevronDown, ChevronRight, CircleHelp, Eye, EyeOff, Minus, Plus, Scan, Users, Workflow } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleHelp, Eye, EyeOff, Minus, Plus, Scan, Users, Workflow } from "@noah/ui/signs";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { AgentDefinition } from "../bindings/AgentDefinition";
 import type { Team } from "../bindings/Team";

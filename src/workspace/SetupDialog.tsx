@@ -4,7 +4,7 @@
  * started as it is.
  */
 import { Button, Check, Dialog, Hint, Note, Select, Switch, TextArea } from "@noah/ui";
-import { Check as Tick, KeyRound, TriangleAlert } from "lucide-react";
+import { Check as Tick, KeyRound, TriangleAlert } from "@noah/ui/signs";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { AccountChoice } from "../bindings/AccountChoice";

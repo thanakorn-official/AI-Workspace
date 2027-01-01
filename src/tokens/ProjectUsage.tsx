@@ -1,6 +1,6 @@
 /** The Usage page of an open project: what the work in it used, and by whom. */
 import { Bones, Button, Empty, Hint, Problem, Section, Stats } from "@noah/ui";
-import { ChartColumn } from "lucide-react";
+import { ChartColumn } from "@noah/ui/signs";
 import { useMemo } from "react";
 import { t } from "../i18n";
 import { go, useStore } from "../state/store";

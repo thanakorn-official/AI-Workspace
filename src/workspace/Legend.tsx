@@ -1,5 +1,5 @@
 /** What each box, line and colour of the tree means, and the keys that work everywhere. */
-import { Bot, ListChecks, Users } from "lucide-react";
+import { Bot, ListChecks, Users } from "@noah/ui/signs";
 import { Fragment, type ReactNode } from "react";
 import { t } from "../i18n";
 import { LeadIcon, Status } from "../ui/common";

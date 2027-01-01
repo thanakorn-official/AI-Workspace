@@ -1,7 +1,7 @@
 /** The box for the next task, at the foot of the project. How it is to be done waits behind a button; what differs from
  *  the usual is said under the box, and can be taken off there. */
 import { Button, Check, Hint, Popover, Select, Switch } from "@noah/ui";
-import { Play, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
+import { Play, SlidersHorizontal, TriangleAlert, X } from "@noah/ui/signs";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Team } from "../bindings/Team";

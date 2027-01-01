@@ -1,6 +1,7 @@
 /** The project at a glance: what waits for the user, where the run stands, the runs before it, and the project itself. */
 import { Box, Button, Empty, Item, Moai, Section, Tile } from "@noah/ui";
-import { ChartColumn, FolderOpen, SlidersHorizontal } from "lucide-react";
+import { ChartColumn, FolderOpen, SlidersHorizontal } from "@noah/ui/signs";
+import { workspace as statue } from "@noah/ui/statues/workspace";
 import { useMemo } from "react";
 import type { TaskRow } from "../bindings/TaskRow";
 import { t } from "../i18n";
@@ -32,7 +33,7 @@ function TaskLinks({ title, tasks }: { title: string; tasks: readonly TaskRow[] 
 function Begin() {
   return (
     <div className="standing">
-      <Empty picture={<Moai of="workspace" size={96} />} title={t("overview.first")} text={t("overview.firstHint")}>
+      <Empty picture={<Moai of={statue} size={124} />} title={t("overview.first")} text={t("overview.firstHint")}>
         <Button onClick={() => openView("workflow")}>{t("overview.begin")}</Button>
       </Empty>
     </div>

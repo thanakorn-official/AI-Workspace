@@ -8,6 +8,7 @@ pub mod adapter;
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
+pub mod console;
 pub mod discovery;
 pub mod env;
 pub mod fallback;

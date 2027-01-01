@@ -7,8 +7,8 @@
 
 #[cfg(windows)]
 mod imp {
-    // The Windows API is C: these calls need `unsafe`. This module is the only place in NOAH that
-    // allows it, and each call is checked for failure.
+    // The Windows API is C: these calls need `unsafe`. Only this module and `console`
+    // allow it, and each call is checked for failure.
     #![allow(unsafe_code)]
 
     use std::io;

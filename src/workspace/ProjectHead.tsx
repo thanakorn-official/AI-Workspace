@@ -1,6 +1,6 @@
 /** Over the places in the menu: the way out of the open project, and to another one. */
 import { Button, Menu } from "@noah/ui";
-import { ArrowLeft, ChevronsUpDown, Folder } from "lucide-react";
+import { ArrowLeft, ChevronsUpDown, Folder } from "@noah/ui/signs";
 import { t } from "../i18n";
 import { goHome, NONE, openProject, openView, useStore } from "../state/store";
 import { projectName } from "./names";

@@ -1,6 +1,6 @@
 /** The workflows of the open project: a task can follow one of them step by step in place of a plan of the Orchestrator's. */
 import { Button, Empty, Tile } from "@noah/ui";
-import { FolderKanban, Plus, Workflow as Sign } from "lucide-react";
+import { FolderKanban, Plus, Workflow as Sign } from "@noah/ui/signs";
 import { useState } from "react";
 import type { ProviderId } from "../bindings/ProviderId";
 import type { WorkflowDefinition } from "../bindings/WorkflowDefinition";

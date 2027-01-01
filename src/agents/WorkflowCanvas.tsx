@@ -1,6 +1,6 @@
 /** The steps of a workflow and the ways between them. A step is moved with the mouse, a finger or the arrow keys. */
 import { IconButton } from "@noah/ui";
-import { Flag, GitFork, Hammer, Minus, Play, Plus, Scan, SearchCheck, type LucideIcon } from "lucide-react";
+import { Flag, GitFork, Hammer, Minus, Play, Plus, Scan, SearchCheck, type Icon } from "@noah/ui/signs";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { WorkflowDefinition } from "../bindings/WorkflowDefinition";
 import type { WorkflowNode } from "../bindings/WorkflowNode";
@@ -8,7 +8,7 @@ import { t } from "../i18n";
 import { modelLabel, providerName } from "../ui/common";
 import { canvasSize, edgeMiddle, edgePath, GRID, NODE, stepKind, type StepKind } from "./workflow-model";
 
-export const STEP_ICON: Record<StepKind | "start", LucideIcon> = { start: Play, implement: Hammer, review: SearchCheck, decision: GitFork, end: Flag };
+export const STEP_ICON: Record<StepKind | "start", Icon> = { start: Play, implement: Hammer, review: SearchCheck, decision: GitFork, end: Flag };
 
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 1.5;

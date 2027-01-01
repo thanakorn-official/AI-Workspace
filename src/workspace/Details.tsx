@@ -1,6 +1,6 @@
 /** Beside the page: whatever is picked in the tree, the list or anywhere else a task is named. */
 import { Button, Note, Section, Side } from "@noah/ui";
-import { Circle, CircleCheck, CircleX, OctagonAlert } from "lucide-react";
+import { Circle, CircleCheck, CircleX, OctagonAlert } from "@noah/ui/signs";
 import { useMemo, useState, type ReactNode } from "react";
 import type { TaskRow } from "../bindings/TaskRow";
 import type { Verification } from "../bindings/Verification";

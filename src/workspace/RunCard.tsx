@@ -1,6 +1,6 @@
 /** Over the project's pages: which run is open, how far it is, what stopped it, and the buttons that steer it. */
 import { Badge, Button, Menu, Note } from "@noah/ui";
-import { Check, ChevronDown, FileDiff, OctagonAlert, Pause, Play, RotateCcw, Square, TriangleAlert, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, FileDiff, OctagonAlert, Pause, Play, RotateCcw, Square, TriangleAlert, Undo2, X } from "@noah/ui/signs";
 import { useState } from "react";
 import { t } from "../i18n";
 import { rustText } from "../i18n/rust-text";

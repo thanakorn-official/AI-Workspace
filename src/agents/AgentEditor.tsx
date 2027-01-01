@@ -1,6 +1,6 @@
 /** One agent, beside the list. Rust checks every field again when it is saved. */
 import { Button, Check, Choice, Field, Form, Hint, Select, Side, Switch, TextArea } from "@noah/ui";
-import { Trash2 } from "lucide-react";
+import { Trash2 } from "@noah/ui/signs";
 import { useId, useState } from "react";
 import type { AgentDefinition } from "../bindings/AgentDefinition";
 import type { ProviderId } from "../bindings/ProviderId";
@@ -82,7 +82,7 @@ export function AgentEditor({ initial, kind, onClose }: {
       </>}>
       <Form id={form} onSend={() => void save()}>
         <div className="named">
-          <IconPicker value={draft.icon || (staff ? "bot" : LEAD_ICON)} label={t("agents.pickIcon")} onChange={(icon) => change({ icon })} />
+          <IconPicker lead={!staff} value={draft.icon || (staff ? "bot" : LEAD_ICON)} label={t("agents.pickIcon")} onChange={(icon) => change({ icon })} />
           <Field name="name" label={t("field.name")} needed={t("field.nameNeeded")} maxLength={80} readOnly={!staff} autoFocus={kind === "new"} value={draft.name} onChange={(event) => change({ name: event.target.value })} />
         </div>
         {staff && <>

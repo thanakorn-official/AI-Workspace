@@ -1,6 +1,6 @@
 /** An open project: the run its pages are about, the open page, and the box for the next task. */
 import { Button, Choice, Page, useMedia } from "@noah/ui";
-import { MessageCircleQuestionMark } from "lucide-react";
+import { MessageCircleQuestionMark } from "@noah/ui/signs";
 import { useEffect, type ReactNode } from "react";
 import { api } from "../api";
 import { t, type MessageKey } from "../i18n";
@@ -14,6 +14,7 @@ import { NotReady } from "./Fixes";
 import { Activity, Runs } from "./History";
 import { MemoryPanel } from "./MemoryPanel";
 import { projectName } from "./names";
+import { Programs } from "./Programs";
 import { Overview } from "./Overview";
 import { RunCard } from "./RunCard";
 import { SetupDialog, type SetupRequest } from "./SetupDialog";
@@ -24,7 +25,7 @@ import { TaskTable } from "./TaskTable";
 import { nodeId } from "./tree-model";
 import { viewAbout, viewName } from "./views";
 
-type Panel = "overview" | "tree" | "list" | "tasks" | "activity" | "runs" | "files" | "notes" | "memory" | "usage";
+type Panel = "overview" | "tree" | "list" | "tasks" | "activity" | "runs" | "files" | "programs" | "notes" | "memory" | "usage";
 
 /** The pages with two sides, and what their switch says. */
 const SIDES: { [View in keyof ViewSides]: ReadonlyArray<readonly [side: ViewSides[View], label: MessageKey]> } = {
@@ -34,7 +35,7 @@ const SIDES: { [View in keyof ViewSides]: ReadonlyArray<readonly [side: ViewSide
 };
 
 /** These pages are about the project, not about a run or the next task. */
-const ALONE: readonly ProjectView[] = ["files", "knowledge", "usage"];
+const ALONE: readonly ProjectView[] = ["files", "programs", "knowledge", "usage"];
 
 /** The tree needs room to be read: until the user picks one, a window with only a rail for a menu shows the list. */
 function useSides(): ViewSides {
@@ -65,6 +66,7 @@ function Panels({ open, onSetup }: { open: Panel; onSetup: () => void }) {
       {panel("activity", <Activity visible={open === "activity"} onPick={pickTask} />)}
       {panel("runs", <Runs />)}
       {panel("files", <Changes visible={open === "files"} />)}
+      {panel("programs", <Programs />)}
       {panel("notes", <SharedNotes />)}
       {panel("memory", <MemoryPanel />)}
       {panel("usage", open === "usage" && <ProjectUsage />)}

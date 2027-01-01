@@ -1,6 +1,6 @@
 /** AI accounts: the CLIs the agents work through, the accounts they are signed in with, what is left of each, and who takes over. */
 import { Badge, Bones, Button, Hint, IconButton, Menu, Page, Problem, Radio, Tile } from "@noah/ui";
-import { Ellipsis, LogIn, Plus, RefreshCw, SquareArrowOutUpRight, Trash2 } from "lucide-react";
+import { Ellipsis, LogIn, Plus, RefreshCw, SquareArrowOutUpRight, Trash2 } from "@noah/ui/signs";
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../api";
 import type { ModelInfo } from "../bindings/ModelInfo";
@@ -106,9 +106,11 @@ function CliCard({ status, onChanged, onSignIn }: { status: ProviderStatus; onCh
         <Tile off={!install}><ProviderLogo provider={provider} size={26} /></Tile>
         <div>
           <h2 id={`cli-${provider}`}>{name}{usage?.plan && signedIn && <small>{usage.plan}</small>}</h2>
-          {signedIn && <p>{signIn?.account ?? active?.name}</p>}
+          <p>
+            <Badge dot tone={!install ? "plain" : signedIn ? "good" : "warn"}>{t(!install ? "cli.notInstalled" : signedIn ? "cli.signedIn" : "cli.notSignedIn")}</Badge>
+            {signedIn && <span>{signIn?.account ?? active?.name}</span>}
+          </p>
         </div>
-        <Badge dot tone={!install ? "plain" : signedIn ? "good" : "warn"}>{t(!install ? "cli.notInstalled" : signedIn ? "cli.signedIn" : "cli.notSignedIn")}</Badge>
       </header>
       {!signedIn && <p className="nothing">{install ? rustText(signIn?.problem ?? status.problem ?? "") || t("cli.signInHint") : t("cli.missingHint")}</p>}
       {signedIn && (problem !== "" ? <Problem>{problem}</Problem> : usage ? <Limits usage={usage} /> : <p className="nothing" role="status">{t("cli.readingUsage")}</p>)}

@@ -1,5 +1,6 @@
 /** Small pieces several pages share. */
-import { Badge, Button, Dialog, Logo } from "@noah/ui";
+import { Badge, Button, Dialog, Logo, Moai } from "@noah/ui";
+import { workspace as statue } from "@noah/ui/statues/workspace";
 import type { ReactNode } from "react";
 import type { ModelInfo } from "../bindings/ModelInfo";
 import type { ProviderId } from "../bindings/ProviderId";
@@ -14,12 +15,14 @@ export function Status({ status, bare }: { status: string; bare?: boolean }) {
   return <span className="status" data-status={status} data-bare={bare ? "" : undefined}><Badge dot tone={toneOf(status)}>{bare ? <span className="ui-hidden">{name}</span> : name}</Badge></span>;
 }
 
-/** The Orchestrator's picture: the icon the user gave it, wherever it is shown. */
-export function LeadIcon({ size = 20 }: { size?: number }) {
-  const icon = useStore((state) => state.orchestrator?.icon);
-  return <NamedIcon name={icon || LEAD_ICON} size={size} />;
-}
+/** What the Orchestrator has as long as the user gives it nothing else. */
 export const LEAD_ICON = "crown";
+/** The Orchestrator's picture, wherever it is shown: the foreman with the team behind him, or the icon the user gave it. */
+export function LeadIcon({ of, size = 20 }: { of?: string; size?: number }) {
+  const own = useStore((state) => state.orchestrator?.icon);
+  const icon = of ?? (own || LEAD_ICON);
+  return icon === LEAD_ICON ? <Moai of={statue} size={size * 2} /> : <NamedIcon name={icon} size={size} />;
+}
 
 const LOGO: Record<ProviderId, string> = { claude_code: "claude", codex_cli: "codex", antigravity: "antigravity" };
 

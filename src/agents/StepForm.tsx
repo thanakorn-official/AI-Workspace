@@ -1,6 +1,6 @@
 /** One step of a workflow, beside the drawing: what it does, and where it leads. */
 import { Button, Check, Choice, Field, Form, Hint, IconButton, Select, Side, TextArea } from "@noah/ui";
-import { Trash2, X } from "lucide-react";
+import { Trash2, X } from "@noah/ui/signs";
 import type { Outcome } from "../bindings/Outcome";
 import type { WorkflowDefinition } from "../bindings/WorkflowDefinition";
 import type { WorkflowNode } from "../bindings/WorkflowNode";

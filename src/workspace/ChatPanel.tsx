@@ -4,7 +4,8 @@
  */
 import { Bubble, Button, Empty, IconButton, Latest, Moai, Select, Switch, Thinking, useFollow } from "@noah/ui";
 import { Markdown } from "@noah/ui/markdown";
-import { ArrowDown, ArrowUp, Check, Copy, FolderOpen, MessageSquarePlus, Square, SquareArrowOutUpRight } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, FolderOpen, MessageSquarePlus, Square, SquareArrowOutUpRight } from "@noah/ui/signs";
+import { workspace as statue } from "@noah/ui/statues/workspace";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { ChatMessage } from "../bindings/ChatMessage";
@@ -126,7 +127,7 @@ export function ChatPanel() {
 
   if (!project) {
     return (
-      <Empty picture={<Moai of="workspace" size={96} />} title={t("chat.noProject")} text={t("chat.noProjectHint")}>
+      <Empty picture={<Moai of={statue} size={124} />} title={t("chat.noProject")} text={t("chat.noProjectHint")}>
         <Button kind="primary" icon={FolderOpen} onClick={() => void pickProject()}>{t("workspace.chooseFolder")}</Button>
         <Button icon={SquareArrowOutUpRight} onClick={() => void openNoahProgram("chat")}>{t("chat.openChat")}</Button>
       </Empty>
@@ -135,7 +136,7 @@ export function ChatPanel() {
   return (
     <div className="chat" id="chat">
       <div ref={talk} className="chat-list" role="log" tabIndex={0} aria-label={t("chat.messages")} aria-busy={sending}>
-        {messages.length === 0 && !sending ? <div className="chat-empty"><Moai of="workspace" size={72} /><p>{t("chat.empty")}</p></div> : (
+        {messages.length === 0 && !sending ? <div className="chat-empty"><p>{t("chat.empty")}</p><Moai of={statue} unit="clamp(30px, 9cqi, 46px)" /></div> : (
           <ol>
             {messages.map((message) => <Message key={message.id} message={message} />)}
             {sending && <li data-role="assistant" data-writing="">{stream ? <Answer text={stream} /> : <Waiting />}</li>}

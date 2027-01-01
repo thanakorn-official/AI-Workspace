@@ -1,7 +1,7 @@
 /** Every agent as a member of staff: who it is, what it works with, and whether it takes work. One is changed beside the
  *  list, several at once from the bar at its foot. */
 import { Button, Choice, Empty, Menu, Note, Pick, Popover, SearchField, Section, Select, Several, Switch, Tile, useMarquee } from "@noah/ui";
-import { Ellipsis, FileUp, Pencil, Plus, Power, PowerOff, RotateCcw, SlidersHorizontal, Terminal, Trash2, Users, X } from "lucide-react";
+import { Ellipsis, FileUp, Pencil, Plus, Power, PowerOff, RotateCcw, SlidersHorizontal, Terminal, Trash2, Users, X } from "@noah/ui/signs";
 import { useMemo, useState, type MouseEvent } from "react";
 import type { AgentDefinition } from "../bindings/AgentDefinition";
 import { t, type MessageKey } from "../i18n";

@@ -1,5 +1,6 @@
 /** Settings: how it looks and runs, updates, AI Workspace's own data, and who made it. */
 import { Box, Button, Choice, Item, Section, Settings } from "@noah/ui";
+import { workspace as statue } from "@noah/ui/statues/workspace";
 import { useEffect, useState } from "react";
 import licence from "../../LICENSE?raw";
 import { api } from "../api";
@@ -116,7 +117,7 @@ export function SettingsPage() {
     if ((await attempt(async () => { await api.setAutoUpdate(on); return true; })) !== true) setAuto(!on);
   };
   return (
-    <Settings of="workspace" name="AI Workspace" version={version} language={language} onLanguage={setLanguage} licence={licence} parts={notices}
+    <Settings of={statue} name="AI Workspace" version={version} language={language} onLanguage={setLanguage} licence={licence} parts={notices}
       work={<Choice row label={t("appearance.theme")} value={theme} options={THEMES.map((item) => [item, t(`appearance.${item}`)] as const)} onPick={setTheme} />}
       update={update} auto={auto} onAuto={(on) => void changeAuto(on)} onCheck={() => void attempt(() => api.selfUpdateCheck())} onInstall={() => void attempt(() => api.selfUpdateInstall())} rest={<Data />} />
   );

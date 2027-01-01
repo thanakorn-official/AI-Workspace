@@ -1,6 +1,6 @@
 /** The CLIs that take over work when the one an agent uses cannot be used. Every change is kept at once. */
 import { Box, Button, Field, IconButton, Item, Section, Tile } from "@noah/ui";
-import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, X } from "@noah/ui/signs";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { ModelInfo } from "../bindings/ModelInfo";

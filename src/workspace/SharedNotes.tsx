@@ -3,7 +3,7 @@
  * so it does not have to read the whole project again.
  */
 import { Box, Button, Empty, IconButton } from "@noah/ui";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { RefreshCw, Trash2 } from "@noah/ui/signs";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import type { SharedNote } from "../bindings/SharedNote";

@@ -22,6 +22,7 @@ described in [SECURITY.md](SECURITY.md).
 | Worktree → project folder | Work done by a task running side by side | Same checks on the worktree first; only the checked snapshot's files are copied in, and only when no other task changed them meanwhile |
 | Project → CLI | Repository text, earlier output, review evidence (prompt injection) | Labelled untrusted in every prompt; the engine's decisions do not depend on agent words, only on Git and checks |
 | Window → app | Command arguments | Only AI Workspace's commands exposed; paths only from added projects or native dialogs; values parsed into Rust types |
+| Window → programs of the PC | Which tool to open, which window to close | An id from a list made in Rust, a folder the user added, no shell; only windows that came from such a press, told apart by window and process, and only asked to close |
 | AI Workspace → Git | Repository config: hooks, filters, merge drivers | Global and system config ignored, hooks to a folder that cannot exist, filters and drivers off |
 | AI Workspace → CLI process | Environment, arguments | Allowlisted environment without keys or endpoint overrides, no shell, Job Object |
 | Other PC → app | Questions, project states, files, notes, memory, setup | Encrypted link that needs the key, typed and capped messages, read-only questions, shared projects only, objects and paths checked, taken over only when the user presses the button |

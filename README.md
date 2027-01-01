@@ -26,6 +26,13 @@ What the AI CLIs on this computer used, by day, model and folder:
   <img src="docs/pictures/tokens-light.png" alt="The Usage page: the limits of two accounts, four figures, and a column for each day of a month, coloured by CLI" width="860">
 </picture>
 
+Terminals and programs open in the project's folder, and the ones that are still open stay in sight:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/programs-dark.png">
+  <img src="docs/pictures/programs-light.png" alt="The Programs page: terminals and programs to open on the left, those that are open on the right, each with what its window says and since when" width="860">
+</picture>
+
 ## Start in three steps
 
 1. **Connect an AI account.** Use the Claude, ChatGPT or Google account you already have.
@@ -55,6 +62,9 @@ keeps it up to date and connects your AI providers. It also works on its own.
     through, the result, live text, files and history;
   - **Overview** lists what went wrong, what to do about it and the button that does it. The project's menu
     counts them on every page;
+  - **Programs** opens Windows Terminal, PowerShell, Command Prompt, Git Bash, VS Code, File Explorer and others found
+    on the PC in the project's folder, and any program you tick from the Start menu. It lists what is still open, takes
+    you to its window or asks it to close;
   - Ctrl+K goes to any page, task, run, project or agent by a few letters of its name;
   - pause, pause now, resume, stop, retry failed tasks, and undo the whole run;
   - **Files and Git:** a folder can hold several projects, each with a Git of its own. See what each one

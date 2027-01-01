@@ -22,7 +22,10 @@ import type { ProjectSetup } from "./bindings/ProjectSetup";
 import type { ProjectSharing } from "./bindings/ProjectSharing";
 import type { ProviderId } from "./bindings/ProviderId";
 import type { PullResult } from "./bindings/PullResult";
+import type { OpenTool } from "./bindings/OpenTool";
+import type { StartApp } from "./bindings/StartApp";
 import type { Team } from "./bindings/Team";
+import type { Tool } from "./bindings/Tool";
 import type { ProviderStatus } from "./bindings/ProviderStatus";
 import type { AccountList } from "./bindings/AccountList";
 import type { PriorityEntry } from "./bindings/PriorityEntry";
@@ -44,6 +47,8 @@ export const CHAT_EVENT = "noah://chat";
 export const SELF_UPDATE_EVENT = "noah://self-update";
 /** Another PC came or went. It carries nothing; the window asks again. */
 export const PCS_EVENT = "noah://pcs";
+/** A terminal or a program that was opened from a project came, changed its title or went. */
+export const TOOLS_EVENT = "noah://tools";
 
 /** An Instant Chat answer while it is being written: the text so far. */
 export interface ChatStreamEvent {
@@ -164,6 +169,14 @@ export const api = {
   signInAccount: (providerId: ProviderId) => invoke<void>("sign_in_account", { providerId }),
   backupOrder: () => invoke<PriorityEntry[]>("get_backup_order"),
   /** NOAH or its Chat; says what was opened when the program is not installed. */
+  /** The terminals and programs of this PC that can be opened from a project, and those the user added. */
+  listTools: () => invoke<Tool[]>("list_tools"),
+  startMenuApps: () => invoke<StartApp[]>("start_menu_apps"),
+  saveOwnTools: (paths: readonly string[]) => invoke<Tool[]>("save_own_tools", { paths }),
+  openTools: () => invoke<OpenTool[]>("open_tools"),
+  openTool: (project: string, id: string) => invoke<OpenTool[]>("open_tool", { project, id }),
+  showOpenTool: (key: number) => invoke<void>("show_open_tool", { key }),
+  closeOpenTool: (key: number) => invoke<void>("close_open_tool", { key }),
   openNoahProgram: (program: NoahProgram) => invoke<Opened>("open_noah_program", { program }),
   /** Opens a page in the browser. */
   openLink: (url: string) => invoke<void>("open_link", { url }),

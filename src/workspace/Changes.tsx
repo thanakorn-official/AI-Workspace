@@ -3,7 +3,7 @@
  * Commits are made in the user's own name. Nothing is ever pushed.
  */
 import { Badge, Button, Check, IconButton, Problem, Select, useMedia } from "@noah/ui";
-import { ArrowLeft, FolderGit2, GitBranch, GitCommitHorizontal, RefreshCw } from "lucide-react";
+import { ArrowLeft, FolderGit2, GitBranch, GitCommitHorizontal, RefreshCw } from "@noah/ui/signs";
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText } from "../api";
 import type { ProjectInfo } from "../bindings/ProjectInfo";

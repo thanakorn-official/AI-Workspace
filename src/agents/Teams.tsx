@@ -1,6 +1,6 @@
 /** The teams: the Orchestrator gives each task to one, and that hands it to one of its agents. */
 import { Badge, Button, Empty, Switch, Tile } from "@noah/ui";
-import { Plus, Users } from "lucide-react";
+import { Plus, Users } from "@noah/ui/signs";
 import { useState } from "react";
 import type { Team } from "../bindings/Team";
 import { t } from "../i18n";

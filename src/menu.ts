@@ -1,9 +1,9 @@
 /** The program's own pages, outside any project: the same names and icons in the menu and in the finder. */
-import { Bot, ChartColumn, FolderKanban, KeyRound, Laptop, MessageCircleQuestionMark, Settings, type LucideIcon } from "lucide-react";
+import { Bot, ChartColumn, FolderKanban, KeyRound, Laptop, MessageCircleQuestionMark, Settings, type Icon } from "@noah/ui/signs";
 import type { MessageKey } from "./i18n";
 import { go, goHome, openAgents, type Page } from "./state/store";
 
-export interface MenuPage { id: Page; name: MessageKey; short: MessageKey; about?: MessageKey; icon: LucideIcon; open: () => void }
+export interface MenuPage { id: Page; name: MessageKey; short: MessageKey; about?: MessageKey; icon: Icon; open: () => void }
 
 export const MENU: readonly MenuPage[] = [
   { id: "workspace", name: "nav.workspace", short: "nav.workspace", about: "home.intro", icon: FolderKanban, open: goHome },
