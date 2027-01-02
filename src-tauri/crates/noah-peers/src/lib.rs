@@ -9,6 +9,7 @@ mod wire;
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
+use std::net::Shutdown;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -171,9 +172,12 @@ impl Peers {
         let answer = move |caller: door::Caller| {
             // The other PC sees a lost connection when there are too many, or when this fails.
             if busy.fetch_add(1, SeqCst) < MOST_AT_ONCE {
-                let _ = Link::new(caller.stream)
-                    .map_err(PeerError::from)
-                    .and_then(|mut link| serve(&mut link, host.as_ref(), &caller.name));
+                if let Ok(mut link) = Link::new(caller.stream) {
+                    let _ = serve(&mut link, host.as_ref(), &caller.name);
+                    link.hang_up();
+                }
+            } else {
+                let _ = caller.stream.shutdown(Shutdown::Both);
             }
             busy.fetch_sub(1, SeqCst);
         };

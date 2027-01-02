@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "async-io"
-version = "2.7.0"
+version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2e652d45e3db18e801f4895dee115f87caeffee0b3b991606756c2c8a950087"
 dependencies = [
@@ -1304,7 +1304,7 @@ checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
 
 [[package]]
 name = "futures-lite"
-version = "2.7.0"
+version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28aadd44bf60a243dd4f49b467a5ff30fee9e4dbaed326795d433ffa8a561730"
 dependencies = [
@@ -2471,7 +2471,7 @@ dependencies = [
 
 [[package]]
 name = "noah"
-version = "2.7.0"
+version = "2.7.1"
 dependencies = [
  "noah-core",
  "noah-engine",
@@ -2498,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "noah-core"
-version = "2.7.0"
+version = "2.7.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2508,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "noah-engine"
-version = "2.7.0"
+version = "2.7.1"
 dependencies = [
  "futures-util",
  "noah-core",
@@ -2525,7 +2525,7 @@ dependencies = [
 
 [[package]]
 name = "noah-gitops"
-version = "2.7.0"
+version = "2.7.1"
 dependencies = [
  "noah-core",
  "serde",
@@ -2551,7 +2551,7 @@ dependencies = [
 
 [[package]]
 name = "noah-peers"
-version = "2.7.0"
+version = "2.7.1"
 dependencies = [
  "castnoah-share",
  "noah-gitops",
@@ -2563,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "noah-providers"
-version = "2.7.0"
+version = "2.7.1"
 dependencies = [
  "noah-core",
  "serde",
@@ -2577,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "noah-store"
-version = "2.7.0"
+version = "2.7.1"
 dependencies = [
  "noah-core",
  "rusqlite",
@@ -2591,7 +2591,7 @@ dependencies = [
 
 [[package]]
 name = "noah-tokens"
-version = "2.7.0"
+version = "2.7.1"
 dependencies = [
  "rusqlite",
  "serde",

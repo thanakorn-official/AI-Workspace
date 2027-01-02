@@ -2,7 +2,7 @@
 //! and has asked whether the two PCs let each other do this.
 
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::time::Duration;
 
 /// The most one part holds, besides the byte that says whether more follows.
@@ -33,6 +33,18 @@ impl Link {
     pub fn wait_longer(&self) -> io::Result<()> {
         self.stream.set_read_timeout(Some(PATIENCE))?;
         self.stream.set_write_timeout(Some(PATIENCE))
+    }
+
+    /// Ends the connection once the other side has read everything and has hung up.
+    ///
+    /// Closing it at once could take back what is still on its way: a program that this one starts at
+    /// that moment, such as Git, holds the connection too, and Windows breaks it off when that one ends.
+    pub fn hang_up(mut self) {
+        if self.stream.shutdown(Shutdown::Write).is_ok() {
+            // Nothing is expected any more, but it may say something.
+            _ = io::copy(&mut self.stream, &mut io::sink());
+        }
+        _ = self.stream.shutdown(Shutdown::Both);
     }
 
     fn send_part(&mut self, bytes: &[u8], last: bool) -> io::Result<()> {
@@ -192,6 +204,26 @@ mod tests {
         assert!(theirs.receive(3).is_err());
         drop(ours);
         assert!(theirs.receive(100).is_err());
+    }
+
+    #[test]
+    fn nobody_hangs_up_before_all_is_read() {
+        let (mut ours, mut theirs) = pair();
+        let long = vec![7; MOST * 3];
+        let sent = long.clone();
+        let sender = thread::spawn(move || {
+            theirs.send(&sent).unwrap();
+            theirs.hang_up();
+        });
+        // As a slow PC would.
+        thread::sleep(Duration::from_millis(300));
+        assert!(!sender.is_finished());
+        assert_eq!(ours.receive(long.len()).unwrap(), long);
+        // It hears that nothing follows, before the connection is gone.
+        assert_eq!(ours.stream.read(&mut [0]).unwrap(), 0);
+        assert!(!sender.is_finished());
+        drop(ours);
+        sender.join().unwrap();
     }
 
     #[test]
